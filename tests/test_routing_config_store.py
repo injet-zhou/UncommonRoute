@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from uncommon_route.router.types import RoutingMode, Tier
 from uncommon_route.routing_config_store import InMemoryRoutingConfigStorage, RoutingConfigStore
 
@@ -91,3 +93,58 @@ def test_reset_clears_default_mode_and_overrides() -> None:
     assert payload["default_mode"] == "auto"
     assert payload["modes"]["auto"]["tiers"]["SIMPLE"]["primary"] == ""
     assert payload["modes"]["auto"]["tiers"]["SIMPLE"]["overridden"] is False
+    assert payload["default_model_pool"] == []
+
+
+def test_default_model_pool_persists_pricing_and_capabilities() -> None:
+    storage = InMemoryRoutingConfigStorage()
+    store = RoutingConfigStore(storage=storage)
+
+    payload = store.set_default_model_pool([
+        {
+            "model": "custom/simple",
+            "tier": "SIMPLE",
+            "pricing": {"input": 0.1, "output": 0.2, "cache_read": 0.03, "cache_write": 0.04},
+            "capabilities": {"tool_calling": True, "vision": True, "reasoning": False},
+        },
+        {
+            "model": "custom/medium",
+            "tier": "MEDIUM",
+            "pricing": {"input": 0.5, "output": 1.0},
+        },
+    ])
+
+    assert [entry["model"] for entry in payload["default_model_pool"]] == ["custom/simple", "custom/medium"]
+    assert payload["default_model_pool"][0]["pricing"]["cache_read"] == 0.03
+    assert payload["default_model_pool"][0]["capabilities"]["tool_calling"] is True
+
+    reloaded = RoutingConfigStore(storage=storage)
+    cfg = reloaded.config()
+    assert [entry.model for entry in cfg.default_model_pool] == ["custom/simple", "custom/medium"]
+    assert cfg.default_model_pool[0].pricing.cached_input_price == 0.03
+    assert cfg.model_capabilities["custom/simple"].vision is True
+
+
+def test_default_model_pool_requires_input_and_output_pricing() -> None:
+    store = RoutingConfigStore(storage=InMemoryRoutingConfigStorage())
+
+    with pytest.raises(ValueError, match="pricing.output is required"):
+        store.set_default_model_pool([
+            {
+                "model": "custom/simple",
+                "tier": "SIMPLE",
+                "pricing": {"input": 0.1},
+            }
+        ])
+
+
+def test_default_model_pool_reset_clears_entries() -> None:
+    store = RoutingConfigStore(storage=InMemoryRoutingConfigStorage())
+    store.set_default_model_pool([
+        {"model": "custom/simple", "tier": "SIMPLE", "pricing": {"input": 0.1, "output": 0.2}}
+    ])
+
+    payload = store.reset_default_model_pool()
+
+    assert payload["default_model_pool"] == []
+    assert store.config().default_model_pool == []

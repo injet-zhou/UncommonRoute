@@ -23,7 +23,10 @@ from uncommon_route.router.types import (
     RoutingConfig,
     RoutingConstraints,
     RoutingDecision,
+    RoutingFailureCode,
     RoutingFeatures,
+    RoutingInfeasibility,
+    RoutingInfeasibleError,
     RoutingMode,
     Tier,
     WorkloadHints,
@@ -1141,6 +1144,7 @@ def route(
     context_features: dict[str, float] | None = None,
     pricing: dict[str, ModelPricing] | None = None,
     available_models: list[str] | None = None,
+    available_model_tiers: dict[str, Tier] | None = None,
     model_capabilities: dict[str, ModelCapabilities] | None = None,
     messages: list[dict[str, Any]] | None = None,
     record_lifecycle: bool = True,
@@ -1266,6 +1270,22 @@ def route(
         tier_cap=effective_tier_cap,
     )
     final_tier = _derive_tier(bounded_complexity)
+    if available_model_tiers:
+        tier_filtered_pool = [
+            model
+            for model in pool
+            if available_model_tiers.get(model) is final_tier
+        ]
+        if not tier_filtered_pool:
+            raise RoutingInfeasibleError(RoutingInfeasibility(
+                code=RoutingFailureCode.NO_AVAILABLE_MODELS,
+                message=f"No configured models are available for tier {final_tier.value}.",
+                available_model_count=len(pool),
+                candidate_count=0,
+                constraint_tags=constraints.tags(),
+            ))
+        pool = tier_filtered_pool
+        bound_notes.append(f"default-pool-tier={final_tier.value}({len(pool)})")
     confidence_estimate = confidence_calibrator.calibrate(
         v2.confidence,
         mode=mode,

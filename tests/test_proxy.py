@@ -1657,6 +1657,112 @@ class TestScenesEndpoint:
             asyncio.run(async_client.aclose())
 
 
+class TestRouteDecisionEndpoint:
+    def _store_with_pool(self) -> RoutingConfigStore:
+        store = RoutingConfigStore(storage=InMemoryRoutingConfigStorage())
+        store.set_default_model_pool([
+            {
+                "model": "custom/simple",
+                "tier": "SIMPLE",
+                "pricing": {"input": 0.1, "output": 0.2},
+                "capabilities": {"tool_calling": True},
+            },
+            {
+                "model": "custom/medium",
+                "tier": "MEDIUM",
+                "pricing": {"input": 0.5, "output": 1.0},
+                "capabilities": {"tool_calling": True},
+            },
+            {
+                "model": "custom/complex",
+                "tier": "COMPLEX",
+                "pricing": {"input": 1.0, "output": 2.0},
+                "capabilities": {"tool_calling": True, "reasoning": True},
+            },
+        ])
+        return store
+
+    def _app(self, store: RoutingConfigStore):
+        return create_app(
+            upstream="",
+            spend_control=SpendControl(storage=InMemorySpendControlStorage()),
+            routing_config_store=store,
+        )
+
+    async def _request(
+        self,
+        store: RoutingConfigStore,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, object] | None = None,
+    ) -> httpx.Response:
+        transport = httpx.ASGITransport(app=self._app(store), raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            return await client.request(method, path, json=json_body)
+
+    def test_route_decision_filters_configured_pool_by_tier_and_allowed_models(self) -> None:
+        store = self._store_with_pool()
+
+        resp = asyncio.run(self._request(store, "POST", "/v1/route-decision", json_body={
+            "model": "openai/gpt-4o-mini",
+            "messages": [{"role": "user", "content": "Return a compact JSON object for status ok."}],
+            "response_format": {"type": "json_schema"},
+            "allowed_models": ["custom/simple", "custom/medium"],
+        }))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["model"] == "custom/medium"
+        assert "tier" not in data
+        metadata = data["metadata"]
+        assert metadata["tier"] == "MEDIUM"
+        assert metadata["mode"] == "auto"
+        assert metadata["requested_model"] == "openai/gpt-4o-mini"
+        assert metadata["candidate_scores"][0]["model"] == "custom/medium"
+        assert "model-subset" in metadata["constraint_tags"]
+
+    def test_route_decision_returns_400_when_allowed_models_exhaust_tier_pool(self) -> None:
+        store = self._store_with_pool()
+
+        resp = asyncio.run(self._request(store, "POST", "/v1/route-decision", json_body={
+            "model": "uncommon-route/auto",
+            "messages": [{"role": "user", "content": "Return a compact JSON object for status ok."}],
+            "response_format": {"type": "json_schema"},
+            "allowed_models": ["custom/simple"],
+        }))
+
+        assert resp.status_code == 400
+        assert resp.json()["error"]["code"] == "allowlist_exhausted"
+
+    def test_route_decision_returns_400_for_empty_allowed_intersection(self) -> None:
+        store = self._store_with_pool()
+
+        resp = asyncio.run(self._request(store, "POST", "/v1/route-decision", json_body={
+            "model": "uncommon-route/auto",
+            "messages": [{"role": "user", "content": "hello"}],
+            "allowed_models": ["other/model"],
+        }))
+
+        assert resp.status_code == 400
+        assert resp.json()["error"]["code"] == "allowlist_exhausted"
+
+    def test_routing_config_endpoint_updates_default_model_pool(self) -> None:
+        store = RoutingConfigStore(storage=InMemoryRoutingConfigStorage())
+
+        resp = asyncio.run(self._request(store, "POST", "/v1/routing-config", json_body={
+            "action": "set-default-model-pool",
+            "default_model_pool": [
+                {"model": "custom/simple", "tier": "SIMPLE", "pricing": {"input": 0.1, "output": 0.2}},
+            ],
+        }))
+
+        assert resp.status_code == 200
+        assert resp.json()["default_model_pool"][0]["model"] == "custom/simple"
+        get_resp = asyncio.run(self._request(store, "GET", "/v1/routing-config"))
+        assert get_resp.json()["default_model_pool"][0]["tier"] == "SIMPLE"
+
+
 class TestChatCompletions:
     def test_virtual_model_routes(self, client: TestClient) -> None:
         resp = client.post("/v1/chat/completions", json={

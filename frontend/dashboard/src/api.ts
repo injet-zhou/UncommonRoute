@@ -116,11 +116,31 @@ export interface RoutingModeConfig {
   tiers: Record<string, RoutingTierConfig>;
 }
 
+export interface DefaultModelPoolEntry {
+  model: string;
+  tier: "SIMPLE" | "MEDIUM" | "COMPLEX";
+  pricing: {
+    input: number;
+    output: number;
+    cache_read?: number | null;
+    cache_write?: number | null;
+  };
+  capabilities: {
+    tool_calling: boolean;
+    vision: boolean;
+    reasoning: boolean;
+    free: boolean;
+    local: boolean;
+    responses: boolean;
+  };
+}
+
 export interface RoutingConfigState {
   source: string;
   editable: boolean;
   default_mode: string;
   modes: Record<string, RoutingModeConfig>;
+  default_model_pool: DefaultModelPoolEntry[];
 }
 
 export interface ConnectionState {
@@ -336,6 +356,32 @@ export async function resetRoutingConfig(): Promise<RoutingConfigState | null> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "reset" }),
+    });
+    return res.ok ? ((await res.json()) as RoutingConfigState) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setDefaultModelPool(pool: DefaultModelPoolEntry[]): Promise<RoutingConfigState | null> {
+  try {
+    const res = await fetch("/v1/routing-config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "set-default-model-pool", default_model_pool: pool }),
+    });
+    return res.ok ? ((await res.json()) as RoutingConfigState) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function resetDefaultModelPool(): Promise<RoutingConfigState | null> {
+  try {
+    const res = await fetch("/v1/routing-config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "reset-default-model-pool" }),
     });
     return res.ok ? ((await res.json()) as RoutingConfigState) : null;
   } catch {

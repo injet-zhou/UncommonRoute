@@ -78,9 +78,14 @@ from uncommon_route.router.signal_tuning import (
 )
 from uncommon_route.router.structural import estimate_tokens, estimate_output_budget
 from uncommon_route.router.types import (
+    ModelCapabilities,
+    ModelPoolEntry,
     ModelPricing,
     RequestRequirements,
+    RoutingConstraints,
+    RoutingFailureCode,
     RoutingFeatures,
+    RoutingInfeasibility,
     RoutingInfeasibleError,
     RoutingMode,
     ServedQuality,
@@ -2011,6 +2016,21 @@ def _routing_infeasible_response(
     )
 
 
+def _empty_allowlist_infeasibility(
+    *,
+    available_model_count: int = 0,
+    candidate_count: int = 0,
+) -> RoutingInfeasibility:
+    return RoutingInfeasibility(
+        code=RoutingFailureCode.ALLOWLIST_EXHAUSTED,
+        message="No routed model satisfied the allowed_models constraint.",
+        available_model_count=available_model_count,
+        candidate_count=candidate_count,
+        constraint_tags=("model-subset",),
+        failed_constraints=("model-subset",),
+    )
+
+
 def _safe_header_value(value: object) -> str:
     text = str(value).replace("\r", " ").replace("\n", " ")
     text = text.replace("→", "->").replace("—", "-")
@@ -2846,15 +2866,17 @@ def create_app(
         dynamic = _mapper.dynamic_pricing
         if dynamic:
             merged.update(dynamic)
-        _active_pricing = merged
 
         import copy
         updated = copy.deepcopy(_routing_store.config())
+        for entry in updated.default_model_pool:
+            merged[entry.model] = entry.pricing
         dynamic_caps = _mapper.dynamic_capabilities
         if dynamic_caps:
             merged_caps = dict(updated.model_capabilities)
             merged_caps.update(dynamic_caps)
             updated.model_capabilities = merged_caps
+        _active_pricing = merged
         _routing_config = updated
 
     def _reload_providers() -> ProvidersConfig:
@@ -3157,6 +3179,169 @@ def create_app(
                 bucket_tier=decision.tier,
             ),
         }
+
+    def _parse_allowed_models(value: Any) -> tuple[tuple[str, ...], str | None, bool]:
+        if value is None:
+            return (), None, False
+        if not isinstance(value, list):
+            return (), "allowed_models must be a list of model IDs", True
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            model_id = str(raw or "").strip()
+            if not model_id or model_id in seen:
+                continue
+            normalized.append(model_id)
+            seen.add(model_id)
+        return tuple(normalized), None, True
+
+    def _pool_pricing_overlay(pool: list[ModelPoolEntry]) -> dict[str, ModelPricing]:
+        pricing = dict(_get_pricing())
+        for entry in pool:
+            pricing[entry.model] = entry.pricing
+        return pricing
+
+    def _pool_capabilities_overlay(pool: list[ModelPoolEntry]) -> dict[str, ModelCapabilities]:
+        capabilities = dict(_routing_config.model_capabilities)
+        for entry in pool:
+            capabilities[entry.model] = entry.capabilities
+        return capabilities
+
+    def _route_decision_payload(decision: Any, *, requested_model: str, available_models: list[str]) -> dict[str, Any]:
+        effective_requirements = decision.routing_features.request_requirements()
+        effective_hints = decision.routing_features.workload_hints()
+        metadata = {
+            "tier": decision.tier.value,
+            "mode": decision.mode.value,
+            "requested_model": requested_model,
+            "confidence": round(decision.confidence, 6),
+            "raw_confidence": round(decision.raw_confidence, 6),
+            "confidence_source": decision.confidence_source,
+            "method": decision.method,
+            "reasoning": decision.reasoning,
+            "served_quality": decision.served_quality.value,
+            "served_quality_target": decision.served_quality_target.value,
+            "served_quality_floor": decision.served_quality_floor.value if decision.served_quality_floor is not None else "",
+            "capability_lane": decision.capability_lane.value,
+            "estimated_cost": round(decision.cost_estimate, 8),
+            "baseline_cost": round(decision.baseline_cost, 8),
+            "savings": round(decision.savings, 6),
+            "suggested_output_budget": decision.suggested_output_budget,
+            "available_models": list(available_models),
+            "selected_available_models": [score.model for score in decision.candidate_scores],
+            "constraint_tags": list(decision.constraints.tags()),
+            "hint_tags": list(decision.workload_hints.tags()),
+            "requirements": {
+                "needs_tool_calling": effective_requirements.needs_tool_calling,
+                "needs_vision": effective_requirements.needs_vision,
+                "prefers_reasoning": effective_requirements.prefers_reasoning,
+                "is_agentic": effective_hints.is_agentic,
+            },
+            "routing_features": _serialize_routing_features(decision.routing_features),
+            "fallback_chain": _serialize_fallback_chain(decision.fallback_chain),
+            "candidate_scores": _serialize_candidate_scores(decision.candidate_scores),
+        }
+        return {
+            "model": decision.model,
+            "metadata": metadata,
+        }
+
+    def _build_route_decision(body: dict[str, Any], request: Request) -> dict[str, Any]:
+        normalized_body, error = _normalize_selector_body(
+            body,
+            default_mode=_routing_store.default_mode(),
+        )
+        if normalized_body is None:
+            raise ValueError(error or "Invalid route decision payload")
+
+        allowed_models, allowed_error, allowed_provided = _parse_allowed_models(
+            normalized_body.get("allowed_models")
+        )
+        if allowed_error is not None:
+            raise ValueError(allowed_error)
+        if allowed_provided and not allowed_models:
+            raise RoutingInfeasibleError(_empty_allowlist_infeasibility())
+
+        requested_model = str(normalized_body.get("model") or "").strip().lower()
+        mode_value = normalized_body.get("mode")
+        if mode_value is not None:
+            routing_mode = _parse_mode_value(str(mode_value))
+        else:
+            routing_mode = routing_mode_from_model(requested_model) or _routing_store.default_mode()
+
+        prompt, system_prompt, max_tokens = _extract_prompt(normalized_body)
+        step_type, tool_names = _classify_step(normalized_body)
+        session_id = _resolve_session_id(request, normalized_body)
+        routing_features = _extract_routing_features(
+            normalized_body,
+            step_type=step_type,
+            tool_names=tool_names,
+            prompt=prompt,
+            max_output_tokens=max_tokens,
+            session_id=session_id,
+        )
+        routing_features = _routing_features_with_quality_context(
+            routing_features,
+            api_format="openai",
+            endpoint_name="route_decision",
+            session_id=session_id,
+            has_tools=bool(normalized_body.get("tools") or normalized_body.get("customTools")),
+        )
+        ctx_features = extract_context_features(normalized_body, routing_features.step_type, prompt)
+
+        default_pool = list(_routing_config.default_model_pool)
+        default_pool_models = [entry.model for entry in default_pool]
+        default_pool_tiers = {entry.model: entry.tier for entry in default_pool}
+
+        if default_pool:
+            available_models = default_pool_models
+            user_keyed = None
+            pricing = _pool_pricing_overlay(default_pool)
+            model_capabilities = _pool_capabilities_overlay(default_pool)
+            available_model_tiers = default_pool_tiers
+        else:
+            user_keyed = _providers.keyed_models() or None
+            base_available_models = _mapper.routable_models if _mapper.discovered else list(DEFAULT_MODEL_PRICING.keys())
+            if user_keyed:
+                base_available_models = _merge_available_models(base_available_models, sorted(user_keyed))
+            available_models = _circuit_breaker.filter_available(base_available_models)
+            pricing = _get_pricing()
+            model_capabilities = _routing_config.model_capabilities
+            available_model_tiers = None
+
+        if allowed_models and default_pool:
+            pool_set = set(default_pool_models)
+            if not any(model in pool_set for model in allowed_models):
+                raise RoutingInfeasibleError(_empty_allowlist_infeasibility(
+                    available_model_count=len(default_pool_models),
+                    candidate_count=0,
+                ))
+
+        constraints = RoutingConstraints(allowed_models=allowed_models)
+        decision = route(
+            prompt,
+            system_prompt,
+            max_tokens,
+            config=_routing_config,
+            routing_mode=routing_mode,
+            routing_features=routing_features,
+            routing_constraints=constraints,
+            user_keyed_models=user_keyed,
+            model_experience=_model_experience,
+            route_confidence_calibrator=_route_confidence,
+            context_features=ctx_features,
+            pricing=pricing,
+            available_models=available_models or None,
+            available_model_tiers=available_model_tiers,
+            model_capabilities=model_capabilities,
+            messages=normalized_body.get("messages"),
+            record_lifecycle=False,
+        )
+        return _route_decision_payload(
+            decision,
+            requested_model=requested_model,
+            available_models=available_models,
+        )
 
     async def handle_health(request: Request) -> JSONResponse:
         spend_status = _spend.status()
@@ -3558,6 +3743,13 @@ def create_app(
                 payload = _routing_store.reset_tier(mode, tier)
             elif action == "reset-default-mode":
                 payload = _routing_store.reset_default_mode()
+            elif action == "set-default-model-pool":
+                pool = body.get("default_model_pool", body.get("pool", []))
+                if not isinstance(pool, list):
+                    return JSONResponse({"error": "default_model_pool must be a list"}, status_code=400)
+                payload = _routing_store.set_default_model_pool(pool)
+            elif action == "reset-default-model-pool":
+                payload = _routing_store.reset_default_model_pool()
             elif action == "reset":
                 payload = _routing_store.reset()
             else:
@@ -3569,6 +3761,8 @@ def create_app(
                             "set-tier",
                             "reset-tier",
                             "reset-default-mode",
+                            "set-default-model-pool",
+                            "reset-default-model-pool",
                             "reset",
                         ],
                     },
@@ -3842,6 +4036,21 @@ def create_app(
             return JSONResponse({"error": "v2 lifecycle not initialized"}, status_code=503)
         metrics["signal_b_promoted"] = is_signal_b_promoted()
         return JSONResponse(metrics)
+
+    async def handle_route_decision(request: Request) -> JSONResponse:
+        """POST /v1/route-decision — return a model decision without forwarding upstream."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "request body must be an object"}, status_code=400)
+        try:
+            return JSONResponse(_build_route_decision(dict(body), request))
+        except RoutingInfeasibleError as exc:
+            return JSONResponse(_routing_infeasible_payload(exc), status_code=400)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def handle_route_preview(request: Request) -> JSONResponse:
         """POST /v1/route-preview — preview routing decision without sending request."""
@@ -6084,6 +6293,7 @@ def create_app(
         Route("/v1/stats", handle_stats, methods=["GET", "POST"]),
         Route("/v1/selector", handle_selector, methods=["GET", "POST"]),
         Route("/v1/routing-config", handle_routing_config, methods=["GET", "POST"]),
+        Route("/v1/route-decision", handle_route_decision, methods=["POST"]),
         Route("/v1/scenes", handle_scenes, methods=["GET", "POST"]),
         Route("/v1/scenes/{name:str}", handle_scene_detail, methods=["GET"]),
         Route("/v1/artifacts", handle_artifacts, methods=["GET"]),

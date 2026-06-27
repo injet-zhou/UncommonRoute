@@ -8,9 +8,18 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
+from uncommon_route.model_map import infer_capabilities
 from uncommon_route.paths import data_dir
 from uncommon_route.router.config import DEFAULT_CONFIG, get_mode_tiers
-from uncommon_route.router.types import RoutingConfig, RoutingMode, Tier, TierConfig
+from uncommon_route.router.types import (
+    ModelCapabilities,
+    ModelPoolEntry,
+    ModelPricing,
+    RoutingConfig,
+    RoutingMode,
+    Tier,
+    TierConfig,
+)
 
 _DATA_DIR = data_dir()
 
@@ -131,6 +140,136 @@ def _sanitize_default_mode(raw: dict[str, Any]) -> RoutingMode:
         return RoutingMode.AUTO
 
 
+def _pricing_from_payload(payload: dict[str, Any], *, strict: bool) -> ModelPricing | None:
+    pricing_raw = payload.get("pricing")
+    if not isinstance(pricing_raw, dict):
+        if strict:
+            raise ValueError("pricing is required")
+        return None
+
+    def _required_price(name: str) -> float:
+        value = pricing_raw.get(name)
+        if value is None:
+            value = pricing_raw.get(f"{name}_price")
+        if value is None:
+            raise ValueError(f"pricing.{name} is required")
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"pricing.{name} must be a number") from exc
+        if parsed < 0:
+            raise ValueError(f"pricing.{name} must be non-negative")
+        return parsed
+
+    def _optional_price(*names: str) -> float | None:
+        for name in names:
+            value = pricing_raw.get(name)
+            if value is None:
+                continue
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"pricing.{name} must be a number") from exc
+            if parsed < 0:
+                raise ValueError(f"pricing.{name} must be non-negative")
+            return parsed
+        return None
+
+    try:
+        return ModelPricing(
+            input_price=_required_price("input"),
+            output_price=_required_price("output"),
+            cached_input_price=_optional_price("cache_read", "cached_input", "cached_input_price"),
+            cache_write_price=_optional_price("cache_write", "cache_write_price"),
+        )
+    except ValueError:
+        if strict:
+            raise
+        return None
+
+
+def _capabilities_from_payload(
+    model: str,
+    pricing: ModelPricing,
+    payload: dict[str, Any],
+) -> ModelCapabilities:
+    raw = payload.get("capabilities")
+    inferred = infer_capabilities(model, pricing, has_explicit_pricing=True)
+    if not isinstance(raw, dict):
+        return inferred
+    values = {
+        field: bool(raw.get(field, getattr(inferred, field)))
+        for field in ("tool_calling", "vision", "reasoning", "free", "local", "responses")
+    }
+    return ModelCapabilities(**values)
+
+
+def _serialize_pool_entry(entry: ModelPoolEntry) -> dict[str, Any]:
+    pricing: dict[str, Any] = {
+        "input": entry.pricing.input_price,
+        "output": entry.pricing.output_price,
+    }
+    if entry.pricing.cached_input_price is not None:
+        pricing["cache_read"] = entry.pricing.cached_input_price
+    if entry.pricing.cache_write_price is not None:
+        pricing["cache_write"] = entry.pricing.cache_write_price
+    return {
+        "model": entry.model,
+        "tier": entry.tier.value,
+        "pricing": pricing,
+        "capabilities": {
+            "tool_calling": entry.capabilities.tool_calling,
+            "vision": entry.capabilities.vision,
+            "reasoning": entry.capabilities.reasoning,
+            "free": entry.capabilities.free,
+            "local": entry.capabilities.local,
+            "responses": entry.capabilities.responses,
+        },
+    }
+
+
+def _sanitize_default_model_pool(raw: Any, *, strict: bool = False) -> list[ModelPoolEntry]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        if strict:
+            raise ValueError("default_model_pool must be a list")
+        return []
+
+    entries: list[ModelPoolEntry] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            if strict:
+                raise ValueError("default_model_pool entries must be objects")
+            continue
+        model = str(item.get("model") or "").strip()
+        if not model:
+            if strict:
+                raise ValueError("model is required")
+            continue
+        try:
+            tier = Tier(str(item.get("tier") or "").strip().upper())
+        except ValueError as exc:
+            if strict:
+                raise ValueError("tier must be SIMPLE, MEDIUM, or COMPLEX") from exc
+            continue
+        pricing = _pricing_from_payload(item, strict=strict)
+        if pricing is None:
+            continue
+        if model in seen:
+            continue
+        capabilities = _capabilities_from_payload(model, pricing, item)
+        entries.append(ModelPoolEntry(
+            model=model,
+            tier=tier,
+            pricing=pricing,
+            capabilities=capabilities,
+        ))
+        seen.add(model)
+    return entries
+
+
 class RoutingConfigStore:
     def __init__(
         self,
@@ -142,6 +281,7 @@ class RoutingConfigStore:
         raw = self._storage.load()
         self._overrides = _sanitize_overrides(raw)
         self._default_mode = _sanitize_default_mode(raw)
+        self._default_model_pool = _sanitize_default_model_pool(raw.get("default_model_pool"))
 
     def config(self) -> RoutingConfig:
         cfg: RoutingConfig = copy.deepcopy(self._base_config)
@@ -155,6 +295,12 @@ class RoutingConfigStore:
                     fallback=list(payload.get("fallback", [])),
                     hard_pin=bool(payload.get("hard_pin", False)),
                 )
+        cfg.default_model_pool = copy.deepcopy(self._default_model_pool)
+        if cfg.default_model_pool:
+            merged_capabilities = dict(cfg.model_capabilities)
+            for entry in cfg.default_model_pool:
+                merged_capabilities[entry.model] = entry.capabilities
+            cfg.model_capabilities = merged_capabilities
         return cfg
 
     def export(self) -> dict[str, Any]:
@@ -178,6 +324,7 @@ class RoutingConfigStore:
             "source": "local-file",
             "editable": True,
             "default_mode": self._default_mode.value,
+            "default_model_pool": [_serialize_pool_entry(entry) for entry in self._default_model_pool],
             "modes": modes,
         }
 
@@ -191,6 +338,16 @@ class RoutingConfigStore:
 
     def reset_default_mode(self) -> dict[str, Any]:
         self._default_mode = RoutingMode.AUTO
+        self._persist()
+        return self.export()
+
+    def set_default_model_pool(self, pool: list[dict[str, Any]]) -> dict[str, Any]:
+        self._default_model_pool = _sanitize_default_model_pool(pool, strict=True)
+        self._persist()
+        return self.export()
+
+    def reset_default_model_pool(self) -> dict[str, Any]:
+        self._default_model_pool = []
         self._persist()
         return self.export()
 
@@ -240,11 +397,13 @@ class RoutingConfigStore:
     def reset(self) -> dict[str, Any]:
         self._overrides = {}
         self._default_mode = RoutingMode.AUTO
+        self._default_model_pool = []
         self._persist()
         return self.export()
 
     def _persist(self) -> None:
         self._storage.save({
             "default_mode": self._default_mode.value,
+            "default_model_pool": [_serialize_pool_entry(entry) for entry in self._default_model_pool],
             "modes": self._overrides,
         })

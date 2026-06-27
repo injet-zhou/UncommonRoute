@@ -425,6 +425,14 @@ class ModelPricing:
 
 
 @dataclass(frozen=True, slots=True)
+class ModelPoolEntry:
+    model: str
+    tier: Tier
+    pricing: ModelPricing
+    capabilities: ModelCapabilities
+
+
+@dataclass(frozen=True, slots=True)
 class SelectionWeights:
     editorial: float = 0.4
     cost: float = 0.2
@@ -526,3 +534,4 @@ class RoutingConfig:
     hint_adjustments: HintAdjustments = field(default_factory=HintAdjustments)
     answer_depth: AnswerDepthConfig = field(default_factory=AnswerDepthConfig)
     model_capabilities: dict[str, ModelCapabilities] = field(default_factory=dict)
+    default_model_pool: list[ModelPoolEntry] = field(default_factory=list)
