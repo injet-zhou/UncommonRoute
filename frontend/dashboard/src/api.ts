@@ -1,3 +1,5 @@
+import { authenticatedFetch } from "./auth";
+
 export interface Health {
   status: string;
   version: string;
@@ -188,7 +190,7 @@ export interface ProviderVerificationResult {
 
 async function get<T>(path: string): Promise<T | null> {
   try {
-    const res = await fetch(path);
+    const res = await authenticatedFetch(path);
     return res.ok ? ((await res.json()) as T) : null;
   } catch {
     return null;
@@ -211,7 +213,7 @@ export async function updateConnections(
     const body: Record<string, string> = { upstream };
     // undefined = keep current key; empty string = clear key; non-empty = set new key
     if (apiKey !== undefined) body.api_key = apiKey;
-    const res = await fetch("/v1/connections", {
+    const res = await authenticatedFetch("/v1/connections", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -231,7 +233,7 @@ export async function saveProvider(input: {
   verify?: boolean;
 }): Promise<ProvidersState | null> {
   try {
-    const res = await fetch("/v1/providers", {
+    const res = await authenticatedFetch("/v1/providers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -251,7 +253,7 @@ export async function saveProvider(input: {
 
 export async function deleteProvider(name: string): Promise<ProvidersState | null> {
   try {
-    const res = await fetch(`/v1/providers/${encodeURIComponent(name)}`, {
+    const res = await authenticatedFetch(`/v1/providers/${encodeURIComponent(name)}`, {
       method: "DELETE",
     });
     return res.ok ? ((await res.json()) as ProvidersState) : null;
@@ -262,7 +264,7 @@ export async function deleteProvider(name: string): Promise<ProvidersState | nul
 
 export async function verifyProvider(name: string): Promise<ProviderVerificationResult | null> {
   try {
-    const res = await fetch(`/v1/providers/${encodeURIComponent(name)}/verify`, {
+    const res = await authenticatedFetch(`/v1/providers/${encodeURIComponent(name)}/verify`, {
       method: "POST",
     });
     const text = await res.text();
@@ -278,7 +280,7 @@ export async function setSpendLimit(
   amount: number,
 ): Promise<boolean> {
   try {
-    const res = await fetch("/v1/spend", {
+    const res = await authenticatedFetch("/v1/spend", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "set", window, amount }),
@@ -291,7 +293,7 @@ export async function setSpendLimit(
 
 export async function clearSpendLimit(window: string): Promise<boolean> {
   try {
-    const res = await fetch("/v1/spend", {
+    const res = await authenticatedFetch("/v1/spend", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "clear", window }),
@@ -310,7 +312,7 @@ export async function setRoutingTier(
   selectionMode: "adaptive" | "hard-pin",
 ): Promise<RoutingConfigState | null> {
   try {
-    const res = await fetch("/v1/routing-config", {
+    const res = await authenticatedFetch("/v1/routing-config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "set-tier", mode, tier, primary, fallback, selection_mode: selectionMode }),
@@ -323,7 +325,7 @@ export async function setRoutingTier(
 
 export async function setDefaultRoutingMode(mode: string): Promise<RoutingConfigState | null> {
   try {
-    const res = await fetch("/v1/routing-config", {
+    const res = await authenticatedFetch("/v1/routing-config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "set-default-mode", mode }),
@@ -339,7 +341,7 @@ export async function resetRoutingTier(
   tier: string,
 ): Promise<RoutingConfigState | null> {
   try {
-    const res = await fetch("/v1/routing-config", {
+    const res = await authenticatedFetch("/v1/routing-config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "reset-tier", mode, tier }),
@@ -352,7 +354,7 @@ export async function resetRoutingTier(
 
 export async function resetRoutingConfig(): Promise<RoutingConfigState | null> {
   try {
-    const res = await fetch("/v1/routing-config", {
+    const res = await authenticatedFetch("/v1/routing-config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "reset" }),
@@ -365,7 +367,7 @@ export async function resetRoutingConfig(): Promise<RoutingConfigState | null> {
 
 export async function setDefaultModelPool(pool: DefaultModelPoolEntry[]): Promise<RoutingConfigState | null> {
   try {
-    const res = await fetch("/v1/routing-config", {
+    const res = await authenticatedFetch("/v1/routing-config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "set-default-model-pool", default_model_pool: pool }),
@@ -378,7 +380,7 @@ export async function setDefaultModelPool(pool: DefaultModelPoolEntry[]): Promis
 
 export async function resetDefaultModelPool(): Promise<RoutingConfigState | null> {
   try {
-    const res = await fetch("/v1/routing-config", {
+    const res = await authenticatedFetch("/v1/routing-config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "reset-default-model-pool" }),
@@ -551,7 +553,7 @@ export async function submitFeedback(
   signal: "ok" | "weak" | "strong",
 ): Promise<FeedbackResult | null> {
   try {
-    const res = await fetch("/v1/feedback", {
+    const res = await authenticatedFetch("/v1/feedback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ request_id: requestId, signal }),
@@ -576,7 +578,7 @@ export interface RoutePreviewResult {
 
 export async function fetchRoutePreview(prompt: string, riskTolerance: number = 0.5): Promise<RoutePreviewResult | null> {
   try {
-    const res = await fetch("/v1/route-preview", {
+    const res = await authenticatedFetch("/v1/route-preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt, risk_tolerance: riskTolerance }),

@@ -146,7 +146,18 @@ export interface Dictionary {
     liveCatalog: string;
     staticCatalog: string;
     current: string;
+    status: string;
     keyLabel: (preview: string) => string;
+    adminAccess: string;
+    adminToken: string;
+    adminTokenDescription: string;
+    adminTokenSaved: string;
+    adminTokenMissing: string;
+    adminTokenField: string;
+    adminTokenPlaceholder: string;
+    adminTokenPlaceholderSaved: string;
+    saveAdminToken: string;
+    removeAdminToken: string;
     upstreamUrl: string;
     apiKey: string;
     keepCurrent: string;
@@ -174,6 +185,9 @@ export interface Dictionary {
     defaultSet: string;
     verify: string;
     remove: string;
+    msgAdminTokenSaved: string;
+    msgAdminTokenCleared: string;
+    msgAdminTokenRequired: string;
     msgPrimaryUpdated: string;
     msgPrimaryFailed: string;
     msgNameKeyRequired: string;

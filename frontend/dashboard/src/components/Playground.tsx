@@ -11,6 +11,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { type RoutePreviewResult } from "../api";
+import { authenticatedFetch } from "../auth";
 import { useT } from "../i18n";
 import type { Dictionary } from "../i18n/types";
 
@@ -41,7 +42,7 @@ export default function Playground() {
       abortRef.current = controller;
       setLoading(true); setError(null); loadStartRef.current = Date.now();
       try {
-        const res = await fetch("/v1/route-preview", {
+        const res = await authenticatedFetch("/v1/route-preview", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ prompt, risk_tolerance: riskTolerance }),

@@ -20,6 +20,7 @@ import {
   type Spend,
   type RecentRequest,
 } from "../api";
+import { subscribeAdminToken } from "../auth";
 import { useEventStream, type StreamEvent } from "../hooks/useEventStream";
 
 export type LiveState = "pending" | "routed" | "completed";
@@ -185,6 +186,10 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void loadSnapshot();
   }, [loadSnapshot]);
+
+  useEffect(() => subscribeAdminToken(() => {
+    void loadSnapshot();
+  }), [loadSnapshot]);
 
   const handleEvent = useCallback(
     (event: StreamEvent) => {

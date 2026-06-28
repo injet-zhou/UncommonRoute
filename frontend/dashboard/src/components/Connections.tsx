@@ -9,6 +9,7 @@ import {
   type ConnectionState,
   type ProviderRecord,
 } from "../api";
+import { useAdminToken } from "../auth";
 import { useT } from "../i18n";
 
 interface Props {
@@ -34,10 +35,12 @@ const EMPTY_PROVIDER: ProviderDraft = {
 
 export default function Connections({ initialConnection, onRefresh }: Props) {
   const t = useT();
+  const adminToken = useAdminToken();
   const [connection, setConnection] = useState<ConnectionState | null>(initialConnection);
   const [providers, setProviders] = useState<ProviderRecord[]>([]);
   const [upstream, setUpstream] = useState(initialConnection?.upstream ?? "");
   const [apiKey, setApiKey] = useState("");
+  const [adminTokenInput, setAdminTokenInput] = useState("");
   const [formDirty, setFormDirty] = useState(false);
 
   // Sync with parent health poll updates — but only when user hasn't started editing
@@ -85,6 +88,25 @@ export default function Connections({ initialConnection, onRefresh }: Props) {
       setMessage(t.connections.msgPrimaryFailed);
     }
     setBusyKey(null);
+  }
+
+  function handleSaveAdminToken() {
+    const next = adminTokenInput.trim();
+    if (!next) {
+      setMessage(t.connections.msgAdminTokenRequired);
+      return;
+    }
+    adminToken.saveToken(next);
+    setAdminTokenInput("");
+    setMessage(t.connections.msgAdminTokenSaved);
+    onRefresh();
+  }
+
+  function handleClearAdminToken() {
+    adminToken.clearToken();
+    setAdminTokenInput("");
+    setMessage(t.connections.msgAdminTokenCleared);
+    onRefresh();
   }
 
   async function handleSaveProvider() {
@@ -150,6 +172,48 @@ export default function Connections({ initialConnection, onRefresh }: Props) {
         <p className="mt-1 text-[13px] text-n-secondary">
           {t.connections.subtitle}
         </p>
+      </div>
+
+      {/* Admin Access */}
+      <div className="rounded-card border border-n-border bg-n-surface p-6">
+        <div className="flex flex-col items-start justify-between gap-6 md:flex-row">
+          <div>
+            <div className="label">{t.connections.adminAccess}</div>
+            <h2 className="mt-2 text-[18px] font-semibold tracking-tight text-n-display">{t.connections.adminToken}</h2>
+            <p className="mt-1 text-[13px] text-n-secondary">
+              {t.connections.adminTokenDescription}
+            </p>
+          </div>
+          <div className="rounded-compact border border-n-border px-4 py-3 text-right">
+            <div className="label">{t.connections.status}</div>
+            <div className={`mt-2 font-mono text-[12px] ${adminToken.hasToken ? "text-n-success" : "text-n-disabled"}`}>
+              {adminToken.hasToken ? t.connections.adminTokenSaved : t.connections.adminTokenMissing}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-6 grid grid-cols-1 items-end gap-4 md:grid-cols-[1fr_auto_auto]">
+          <Field
+            label={t.connections.adminTokenField}
+            value={adminTokenInput}
+            onChange={setAdminTokenInput}
+            placeholder={adminToken.hasToken ? t.connections.adminTokenPlaceholderSaved : t.connections.adminTokenPlaceholder}
+            type="password"
+          />
+          <button
+            onClick={handleSaveAdminToken}
+            className="rounded-pill bg-n-display px-5 py-2.5 font-mono text-[13px] uppercase tracking-[0.06em] text-n-black transition-colors hover:bg-n-primary"
+          >
+            {t.connections.saveAdminToken}
+          </button>
+          <button
+            disabled={!adminToken.hasToken}
+            onClick={handleClearAdminToken}
+            className="rounded-pill border border-n-accent px-5 py-2.5 font-mono text-[13px] uppercase tracking-[0.06em] text-n-accent transition-colors hover:bg-n-accent hover:text-n-display disabled:opacity-40"
+          >
+            {t.connections.removeAdminToken}
+          </button>
+        </div>
       </div>
 
       {message ? (
