@@ -53,6 +53,9 @@ const zh: Dictionary = {
     feedback: "反馈",
     noUpstream: "无上游",
     language: "语言",
+    theme: "主题",
+    light: "浅色",
+    dark: "深色",
   },
   home: {
     requestsRouted: "已路由请求",
@@ -240,10 +243,25 @@ const zh: Dictionary = {
     defaultModelPoolTitle: "限定路由器可用模型",
     defaultModelPoolDescription: "配置后，路由决策会优先从该模型池中选择。请求里的 allowed_models 会继续收窄可用范围。",
     addPoolModel: "添加模型",
+    importPoolJson: "导入 JSON",
+    exportPoolJson: "导出 JSON",
     saveDefaultPool: "保存模型池",
     resetDefaultPool: "重置模型池",
     removePoolModel: "移除",
     defaultPoolEmpty: "尚未配置默认模型池，路由器将使用已发现模型。",
+    addPoolModelTitle: "添加默认模型池模型",
+    importPoolJsonTitle: "导入默认模型池 JSON",
+    importPoolJsonDescription: "粘贴模型池数组，或包含 default_model_pool 的对象。导入会替换当前未保存草稿。",
+    importPoolJsonPlaceholder: `[
+  {
+    "model": "openai/gpt-4o-mini",
+    "tier": "SIMPLE",
+    "pricing": { "input": 0.15, "output": 0.6 },
+    "capabilities": { "tool_calling": true, "vision": false, "reasoning": false, "free": false, "local": false, "responses": true }
+  }
+]`,
+    confirmAddPoolModel: "加入模型池",
+    confirmImportPoolJson: "替换草稿",
     poolModel: "模型",
     poolTier: "档位",
     poolInputPrice: "输入",
@@ -275,6 +293,11 @@ const zh: Dictionary = {
     msgPoolOutputInvalid: (model) => `${model} 的输出价格必须是非负数字。`,
     msgPoolCacheReadInvalid: (model) => `${model} 的缓存读价格必须是非负数字。`,
     msgPoolCacheWriteInvalid: (model) => `${model} 的缓存写价格必须是非负数字。`,
+    msgPoolTierInvalid: (model) => `${model} 的档位必须是 SIMPLE、MEDIUM 或 COMPLEX。`,
+    msgPoolImportInvalidJson: "导入 JSON 格式无效。",
+    msgPoolImportInvalidShape: "导入内容必须是数组，或包含 default_model_pool 的对象。",
+    msgPoolImportLoaded: (n) => `已导入 ${n} 个模型到草稿模型池。`,
+    msgPoolExported: "默认模型池已导出。",
   },
   budget: {
     title: "预算",

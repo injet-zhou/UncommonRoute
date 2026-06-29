@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Download, Plus, Upload, X } from "lucide-react";
 import {
   fetchMapping,
   fetchRoutingConfig,
@@ -61,6 +62,10 @@ export default function Routing({ onRefresh }: Props) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [editorMode, setEditorMode] = useState<ModeName>("auto");
+  const [poolModalOpen, setPoolModalOpen] = useState(false);
+  const [poolImportOpen, setPoolImportOpen] = useState(false);
+  const [newPoolDraft, setNewPoolDraft] = useState<ModelPoolDraft>(() => createPoolDraft());
+  const [poolImportText, setPoolImportText] = useState("");
 
   const load = useCallback(async () => {
     const [nextConfig, nextMapping] = await Promise.all([
@@ -187,7 +192,8 @@ export default function Routing({ onRefresh }: Props) {
   }
 
   function handleAddPoolModel() {
-    setPoolDrafts((prev) => [...prev, createPoolDraft()]);
+    setNewPoolDraft(createPoolDraft());
+    setPoolModalOpen(true);
   }
 
   function handleUpdatePoolModel(key: string, patch: Partial<ModelPoolDraft>) {
@@ -196,6 +202,57 @@ export default function Routing({ onRefresh }: Props) {
 
   function handleRemovePoolModel(key: string) {
     setPoolDrafts((prev) => prev.filter((row) => row.key !== key));
+  }
+
+  function handleUpdateNewPoolModel(patch: Partial<ModelPoolDraft>) {
+    setNewPoolDraft((prev) => ({ ...prev, ...patch }));
+  }
+
+  function handleConfirmAddPoolModel() {
+    const normalized = normalizePoolDrafts([newPoolDraft], t);
+    if (typeof normalized === "string") {
+      showNotice(normalized, "error");
+      return;
+    }
+    const [entry] = normalized;
+    if (!entry) {
+      showNotice(t.routing.msgPoolModelRequired, "error");
+      return;
+    }
+    const duplicate = poolDrafts.some((row) => row.model.trim() === entry.model);
+    if (duplicate) {
+      showNotice(t.routing.msgPoolDuplicate(entry.model), "error");
+      return;
+    }
+    setPoolDrafts((prev) => [...prev, createPoolDraft(entry)]);
+    setPoolModalOpen(false);
+    setNewPoolDraft(createPoolDraft());
+  }
+
+  function handleImportPoolJson() {
+    const imported = parsePoolImport(poolImportText, t);
+    if (typeof imported === "string") {
+      showNotice(imported, "error");
+      return;
+    }
+    setPoolDrafts(buildPoolDrafts(imported));
+    setPoolImportOpen(false);
+    setPoolImportText("");
+    showNotice(t.routing.msgPoolImportLoaded(imported.length));
+  }
+
+  function handleExportPoolJson() {
+    const normalized = normalizePoolDrafts(poolDrafts, t);
+    if (typeof normalized === "string") {
+      showNotice(normalized, "error");
+      return;
+    }
+
+    downloadJsonFile(
+      "default-model-pool.json",
+      JSON.stringify({ default_model_pool: normalized }, null, 2),
+    );
+    showNotice(t.routing.msgPoolExported);
   }
 
   async function handleSavePool() {
@@ -251,6 +308,27 @@ export default function Routing({ onRefresh }: Props) {
         </div>
       ) : null}
 
+      {poolModalOpen ? (
+        <PoolModelModal
+          draft={newPoolDraft}
+          editable={editable}
+          t={t}
+          onChange={handleUpdateNewPoolModel}
+          onCancel={() => setPoolModalOpen(false)}
+          onConfirm={handleConfirmAddPoolModel}
+        />
+      ) : null}
+
+      {poolImportOpen ? (
+        <PoolImportModal
+          value={poolImportText}
+          t={t}
+          onChange={setPoolImportText}
+          onCancel={() => setPoolImportOpen(false)}
+          onConfirm={handleImportPoolJson}
+        />
+      ) : null}
+
       <div className="space-y-6 animate-fadeIn">
         <div>
           <h1 className="font-display text-[36px] text-n-display tracking-tight">{t.routing.title}</h1>
@@ -275,9 +353,28 @@ export default function Routing({ onRefresh }: Props) {
                 type="button"
                 disabled={!editable || busyKey === "pool:save" || busyKey === "pool:reset"}
                 onClick={handleAddPoolModel}
-                className="rounded-pill border border-n-border-vis px-4 py-2 font-mono text-[12px] uppercase tracking-wider text-n-secondary transition-colors hover:border-n-primary hover:text-n-primary disabled:opacity-40"
+                className="inline-flex items-center gap-2 rounded-pill border border-n-border-vis px-4 py-2 font-mono text-[12px] uppercase tracking-wider text-n-secondary transition-colors hover:border-n-primary hover:text-n-primary disabled:opacity-40"
               >
+                <Plus size={14} strokeWidth={1.8} />
                 {t.routing.addPoolModel}
+              </button>
+              <button
+                type="button"
+                disabled={!editable || busyKey === "pool:save" || busyKey === "pool:reset"}
+                onClick={() => setPoolImportOpen(true)}
+                className="inline-flex items-center gap-2 rounded-pill border border-n-border-vis px-4 py-2 font-mono text-[12px] uppercase tracking-wider text-n-secondary transition-colors hover:border-n-primary hover:text-n-primary disabled:opacity-40"
+              >
+                <Upload size={14} strokeWidth={1.8} />
+                {t.routing.importPoolJson}
+              </button>
+              <button
+                type="button"
+                disabled={busyKey === "pool:save" || busyKey === "pool:reset"}
+                onClick={handleExportPoolJson}
+                className="inline-flex items-center gap-2 rounded-pill border border-n-border-vis px-4 py-2 font-mono text-[12px] uppercase tracking-wider text-n-secondary transition-colors hover:border-n-primary hover:text-n-primary disabled:opacity-40"
+              >
+                <Download size={14} strokeWidth={1.8} />
+                {t.routing.exportPoolJson}
               </button>
               <button
                 type="button"
@@ -598,6 +695,214 @@ function EditableTierCard({
   );
 }
 
+function PoolModelModal({
+  draft,
+  editable,
+  t,
+  onChange,
+  onCancel,
+  onConfirm,
+}: {
+  draft: ModelPoolDraft;
+  editable: boolean;
+  t: Dictionary;
+  onChange: (patch: Partial<ModelPoolDraft>) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 px-4">
+      <div className="max-h-[88vh] w-full max-w-[760px] overflow-y-auto rounded-compact border border-n-border bg-n-surface p-6 shadow-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <div className="label">{t.routing.defaultModelPool}</div>
+            <h2 className="mt-2 text-[18px] font-semibold tracking-tight text-n-display">
+              {t.routing.addPoolModelTitle}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label={t.common.cancel}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-n-border bg-n-black text-n-secondary transition-colors hover:border-n-border-vis hover:text-n-primary"
+          >
+            <X size={15} strokeWidth={1.8} />
+          </button>
+        </div>
+
+        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-[1fr_160px]">
+          <PoolField label={t.routing.poolModel}>
+            <input
+              list="routing-model-options"
+              value={draft.model}
+              onChange={(e) => onChange({ model: e.target.value })}
+              placeholder={t.routing.primaryPlaceholder}
+              disabled={!editable}
+              className="h-10 w-full border-b border-n-border-vis bg-transparent font-mono text-[13px] text-n-primary placeholder-n-disabled focus:border-n-display focus:outline-none disabled:opacity-50"
+            />
+          </PoolField>
+          <PoolField label={t.routing.poolTier}>
+            <select
+              value={draft.tier}
+              onChange={(e) => onChange({ tier: e.target.value as TierName })}
+              disabled={!editable}
+              className="h-10 w-full rounded-compact border border-n-border-vis bg-n-black px-3 font-mono text-[12px] text-n-primary focus:border-n-display focus:outline-none disabled:opacity-50"
+            >
+              {TIERS.map((tier) => (
+                <option key={tier} value={tier}>
+                  {tier}
+                </option>
+              ))}
+            </select>
+          </PoolField>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
+          <PoolField label={t.routing.poolInputPrice}>
+            <PoolPriceInput value={draft.input} required editable={editable} onChange={(value) => onChange({ input: value })} />
+          </PoolField>
+          <PoolField label={t.routing.poolOutputPrice}>
+            <PoolPriceInput value={draft.output} required editable={editable} onChange={(value) => onChange({ output: value })} />
+          </PoolField>
+          <PoolField label={t.routing.poolCacheRead}>
+            <PoolPriceInput value={draft.cacheRead} editable={editable} onChange={(value) => onChange({ cacheRead: value })} />
+          </PoolField>
+          <PoolField label={t.routing.poolCacheWrite}>
+            <PoolPriceInput value={draft.cacheWrite} editable={editable} onChange={(value) => onChange({ cacheWrite: value })} />
+          </PoolField>
+        </div>
+
+        <div className="mt-5">
+          <div className="label mb-2">{t.routing.poolCapabilities}</div>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(142px,1fr))] gap-2">
+            <CapabilityToggle label={t.models.tools} checked={draft.toolCalling} disabled={!editable} onChange={(checked) => onChange({ toolCalling: checked })} />
+            <CapabilityToggle label={t.models.vision} checked={draft.vision} disabled={!editable} onChange={(checked) => onChange({ vision: checked })} />
+            <CapabilityToggle label={t.models.reasoning} checked={draft.reasoning} disabled={!editable} onChange={(checked) => onChange({ reasoning: checked })} />
+            <CapabilityToggle label={t.models.free} checked={draft.free} disabled={!editable} onChange={(checked) => onChange({ free: checked })} />
+            <CapabilityToggle label={t.routing.poolLocal} checked={draft.local} disabled={!editable} onChange={(checked) => onChange({ local: checked })} />
+            <CapabilityToggle label={t.routing.poolResponses} checked={draft.responses} disabled={!editable} onChange={(checked) => onChange({ responses: checked })} />
+          </div>
+        </div>
+
+        <div className="mt-6 flex justify-end gap-2 border-t border-n-border pt-4">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-pill border border-n-border-vis px-4 py-2.5 font-mono text-[12px] uppercase tracking-wider text-n-secondary transition-colors hover:border-n-primary hover:text-n-primary"
+          >
+            {t.common.cancel}
+          </button>
+          <button
+            type="button"
+            disabled={!editable}
+            onClick={onConfirm}
+            className="rounded-pill bg-n-display px-4 py-2.5 font-mono text-[12px] uppercase tracking-wider text-n-black transition-colors hover:bg-n-primary disabled:opacity-40"
+          >
+            {t.routing.confirmAddPoolModel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PoolImportModal({
+  value,
+  t,
+  onChange,
+  onCancel,
+  onConfirm,
+}: {
+  value: string;
+  t: Dictionary;
+  onChange: (value: string) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 px-4">
+      <div className="w-full max-w-[760px] rounded-compact border border-n-border bg-n-surface p-6 shadow-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <div className="label">{t.routing.defaultModelPool}</div>
+            <h2 className="mt-2 text-[18px] font-semibold tracking-tight text-n-display">
+              {t.routing.importPoolJsonTitle}
+            </h2>
+            <p className="mt-1 text-[13px] text-n-secondary">{t.routing.importPoolJsonDescription}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label={t.common.cancel}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-n-border bg-n-black text-n-secondary transition-colors hover:border-n-border-vis hover:text-n-primary"
+          >
+            <X size={15} strokeWidth={1.8} />
+          </button>
+        </div>
+
+        <textarea
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={t.routing.importPoolJsonPlaceholder}
+          className="mt-5 h-[360px] w-full resize-y rounded-compact border border-n-border-vis bg-n-black p-4 font-mono text-[12px] leading-relaxed text-n-primary placeholder-n-disabled focus:border-n-display focus:outline-none"
+        />
+
+        <div className="mt-4 flex justify-end gap-2 border-t border-n-border pt-4">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-pill border border-n-border-vis px-4 py-2.5 font-mono text-[12px] uppercase tracking-wider text-n-secondary transition-colors hover:border-n-primary hover:text-n-primary"
+          >
+            {t.common.cancel}
+          </button>
+          <button
+            type="button"
+            disabled={!value.trim()}
+            onClick={onConfirm}
+            className="rounded-pill bg-n-display px-4 py-2.5 font-mono text-[12px] uppercase tracking-wider text-n-black transition-colors hover:bg-n-primary disabled:opacity-40"
+          >
+            {t.routing.confirmImportPoolJson}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PoolField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="block">
+      <span className="label mb-1.5 block">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function PoolPriceInput({
+  value,
+  required = false,
+  editable,
+  onChange,
+}: {
+  value: string;
+  required?: boolean;
+  editable: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <input
+      type="number"
+      min="0"
+      step="0.000001"
+      value={value}
+      required={required}
+      onChange={(e) => onChange(e.target.value)}
+      disabled={!editable}
+      className="h-10 w-full border-b border-n-border-vis bg-transparent font-mono text-[13px] text-n-primary placeholder-n-disabled focus:border-n-display focus:outline-none disabled:opacity-50"
+    />
+  );
+}
+
 function ModelPoolEditor({
   rows,
   editable,
@@ -621,7 +926,7 @@ function ModelPoolEditor({
 
   return (
     <div className="mt-5 overflow-x-auto">
-      <table className="min-w-[1120px] w-full border-separate border-spacing-0 text-left">
+      <table className="min-w-[930px] w-full border-separate border-spacing-0 text-left">
         <thead>
           <tr className="border-b border-n-border">
             <PoolHeader label={t.routing.poolModel} className="w-[260px]" />
@@ -630,7 +935,7 @@ function ModelPoolEditor({
             <PoolHeader label={t.routing.poolOutputPrice} className="w-[112px]" />
             <PoolHeader label={t.routing.poolCacheRead} className="w-[112px]" />
             <PoolHeader label={t.routing.poolCacheWrite} className="w-[112px]" />
-            <PoolHeader label={t.routing.poolCapabilities} />
+            <PoolHeader label={t.routing.poolCapabilities} className="w-[154px]" />
             <PoolHeader label="" className="w-[84px]" />
           </tr>
         </thead>
@@ -683,45 +988,13 @@ function ModelPoolEditor({
                 editable={editable}
                 onChange={(value) => onChange(row.key, { cacheWrite: value })}
               />
-              <td className="border-t border-n-border py-3 pr-3 align-top">
-                <div className="grid grid-cols-3 gap-2">
-                  <CapabilityToggle
-                    label={t.models.tools}
-                    checked={row.toolCalling}
-                    disabled={!editable}
-                    onChange={(checked) => onChange(row.key, { toolCalling: checked })}
-                  />
-                  <CapabilityToggle
-                    label={t.models.vision}
-                    checked={row.vision}
-                    disabled={!editable}
-                    onChange={(checked) => onChange(row.key, { vision: checked })}
-                  />
-                  <CapabilityToggle
-                    label={t.models.reasoning}
-                    checked={row.reasoning}
-                    disabled={!editable}
-                    onChange={(checked) => onChange(row.key, { reasoning: checked })}
-                  />
-                  <CapabilityToggle
-                    label={t.models.free}
-                    checked={row.free}
-                    disabled={!editable}
-                    onChange={(checked) => onChange(row.key, { free: checked })}
-                  />
-                  <CapabilityToggle
-                    label={t.routing.poolLocal}
-                    checked={row.local}
-                    disabled={!editable}
-                    onChange={(checked) => onChange(row.key, { local: checked })}
-                  />
-                  <CapabilityToggle
-                    label={t.routing.poolResponses}
-                    checked={row.responses}
-                    disabled={!editable}
-                    onChange={(checked) => onChange(row.key, { responses: checked })}
-                  />
-                </div>
+              <td className="relative border-t border-n-border py-3 pr-3 align-top">
+                <CapabilityMenu
+                  row={row}
+                  editable={editable}
+                  t={t}
+                  onChange={(patch) => onChange(row.key, patch)}
+                />
               </td>
               <td className="border-t border-n-border py-3 align-top">
                 <button
@@ -776,6 +1049,59 @@ function PoolPriceCell({
   );
 }
 
+function CapabilityMenu({
+  row,
+  editable,
+  t,
+  onChange,
+}: {
+  row: ModelPoolDraft;
+  editable: boolean;
+  t: Dictionary;
+  onChange: (patch: Partial<ModelPoolDraft>) => void;
+}) {
+  const options: Array<{ key: keyof ModelPoolDraft; label: string; checked: boolean }> = [
+    { key: "toolCalling", label: t.models.tools, checked: row.toolCalling },
+    { key: "vision", label: t.models.vision, checked: row.vision },
+    { key: "reasoning", label: t.models.reasoning, checked: row.reasoning },
+    { key: "free", label: t.models.free, checked: row.free },
+    { key: "local", label: t.routing.poolLocal, checked: row.local },
+    { key: "responses", label: t.routing.poolResponses, checked: row.responses },
+  ];
+  const active = options.filter((item) => item.checked);
+  const summary = active.length > 0 ? active.map((item) => item.label).join(" / ") : t.common.none;
+
+  return (
+    <div className="group w-[142px]">
+      <button
+        type="button"
+        className="flex h-10 w-full items-center justify-between gap-2 rounded-compact border border-n-border bg-n-black px-3 text-left font-mono text-[11px] uppercase tracking-wider text-n-secondary transition-colors group-hover:border-n-border-vis group-hover:text-n-primary"
+      >
+        <span className="truncate">{active.length > 0 ? `${active.length} / 6` : t.common.none}</span>
+        <span className="h-1.5 w-1.5 rounded-full bg-n-disabled group-hover:bg-n-display" />
+      </button>
+      <div className="max-h-0 overflow-hidden opacity-0 transition-all duration-150 group-hover:mt-2 group-hover:max-h-[270px] group-hover:opacity-100 group-focus-within:mt-2 group-focus-within:max-h-[270px] group-focus-within:opacity-100">
+        <div className="rounded-compact border border-n-border-vis bg-n-surface p-2 shadow-2xl">
+          <div className="mb-2 truncate border-b border-n-border pb-2 font-mono text-[11px] uppercase tracking-wider text-n-disabled">
+            {summary}
+          </div>
+          <div className="space-y-1">
+            {options.map((item) => (
+              <CapabilityToggle
+                key={item.key}
+                label={item.label}
+                checked={item.checked}
+                disabled={!editable}
+                onChange={(checked) => onChange({ [item.key]: checked } as Partial<ModelPoolDraft>)}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CapabilityToggle({
   label,
   checked,
@@ -788,7 +1114,7 @@ function CapabilityToggle({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="flex h-9 items-center gap-2 rounded-compact border border-n-border bg-n-black px-2">
+    <label className="flex h-9 w-full items-center gap-2 rounded-compact border border-n-border bg-n-black px-2">
       <input
         type="checkbox"
         checked={checked}
@@ -796,7 +1122,7 @@ function CapabilityToggle({
         onChange={(e) => onChange(e.target.checked)}
         className="h-3.5 w-3.5 accent-current disabled:opacity-40"
       />
-      <span className="truncate font-mono text-[11px] uppercase tracking-wider text-n-secondary">{label}</span>
+      <span className="whitespace-nowrap font-mono text-[11px] uppercase tracking-wider text-n-secondary">{label}</span>
     </label>
   );
 }
@@ -853,7 +1179,7 @@ function buildDrafts(config: RoutingConfigState): Record<string, DraftState> {
 
 function createPoolDraft(entry?: DefaultModelPoolEntry): ModelPoolDraft {
   return {
-    key: `pool:${Date.now()}:${Math.random().toString(16).slice(2)}`,
+    key: createPoolKey(),
     model: entry?.model ?? "",
     tier: entry?.tier ?? "SIMPLE",
     input: formatPriceDraft(entry?.pricing.input),
@@ -880,6 +1206,7 @@ function normalizePoolDrafts(rows: ModelPoolDraft[], t: Dictionary): DefaultMode
     const model = row.model.trim();
     if (!model && !row.input.trim() && !row.output.trim()) continue;
     if (!model) return t.routing.msgPoolModelRequired;
+    if (!isTierName(row.tier)) return t.routing.msgPoolTierInvalid(model);
     if (seen.has(model)) return t.routing.msgPoolDuplicate(model);
     const input = parseRequiredPrice(row.input);
     if (input === null) return t.routing.msgPoolInputInvalid(model);
@@ -913,6 +1240,65 @@ function normalizePoolDrafts(rows: ModelPoolDraft[], t: Dictionary): DefaultMode
   return entries;
 }
 
+function parsePoolImport(value: string, t: Dictionary): DefaultModelPoolEntry[] | string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return t.routing.msgPoolImportInvalidJson;
+  }
+
+  const rawPool = Array.isArray(parsed)
+    ? parsed
+    : isRecord(parsed) && Array.isArray(parsed.default_model_pool)
+      ? parsed.default_model_pool
+      : null;
+  if (!rawPool) return t.routing.msgPoolImportInvalidShape;
+
+  const drafts: ModelPoolDraft[] = [];
+  for (const item of rawPool) {
+    const draft = createPoolDraftFromImport(item, t);
+    if (typeof draft === "string") return draft;
+    drafts.push(draft);
+  }
+
+  const normalized = normalizePoolDrafts(drafts, t);
+  return normalized;
+}
+
+function downloadJsonFile(filename: string, text: string) {
+  const blob = new Blob([`${text}\n`], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function createPoolDraftFromImport(item: unknown, t: Dictionary): ModelPoolDraft | string {
+  if (!isRecord(item)) return t.routing.msgPoolImportInvalidShape;
+  const pricing = isRecord(item.pricing) ? item.pricing : {};
+  const capabilities = isRecord(item.capabilities) ? item.capabilities : {};
+  return {
+    key: createPoolKey(),
+    model: stringifyDraftValue(item.model),
+    tier: stringifyDraftValue(item.tier).toUpperCase() as TierName,
+    input: stringifyDraftValue(pricing.input ?? pricing.input_price),
+    output: stringifyDraftValue(pricing.output ?? pricing.output_price),
+    cacheRead: stringifyDraftValue(pricing.cache_read ?? pricing.cached_input ?? pricing.cached_input_price),
+    cacheWrite: stringifyDraftValue(pricing.cache_write ?? pricing.cache_write_price),
+    toolCalling: parseBoolean(capabilities.tool_calling),
+    vision: parseBoolean(capabilities.vision),
+    reasoning: parseBoolean(capabilities.reasoning),
+    free: parseBoolean(capabilities.free),
+    local: parseBoolean(capabilities.local),
+    responses: parseBoolean(capabilities.responses),
+  };
+}
+
 function formatPriceDraft(value: number | null | undefined): string {
   if (value === null || value === undefined) return "";
   return String(value);
@@ -939,4 +1325,28 @@ function parseCsv(value: string): string[] {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function createPoolKey(): string {
+  return `pool:${Date.now()}:${Math.random().toString(16).slice(2)}`;
+}
+
+function isTierName(value: unknown): value is TierName {
+  return typeof value === "string" && TIERS.includes(value as TierName);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stringifyDraftValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  return String(value);
+}
+
+function parseBoolean(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") return ["1", "true", "yes", "y"].includes(value.trim().toLowerCase());
+  if (typeof value === "number") return value !== 0;
+  return false;
 }

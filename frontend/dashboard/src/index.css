@@ -4,8 +4,9 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  /* Dark mode (default — OLED black, instrument panel) */
+:root,
+:root[data-theme="dark"] {
+  /* Dark mode (default - OLED black, instrument panel) */
   --black: #000000;
   --surface: #111111;
   --surface-raised: #1A1A1A;
@@ -22,6 +23,25 @@
   --warning: #D4A843;
   --error: #D71921;
   --interactive: #5B9BF6;
+}
+
+:root[data-theme="light"] {
+  --black: #F6F5F1;
+  --surface: #FFFFFF;
+  --surface-raised: #ECEAE3;
+  --border: #D8D4CA;
+  --border-visible: #B7B0A3;
+  --text-disabled: #8D867A;
+  --text-secondary: #625D55;
+  --text-primary: #26231F;
+  --text-display: #11100E;
+
+  --accent: #C91F28;
+  --accent-subtle: rgba(201, 31, 40, 0.12);
+  --success: #2F7A45;
+  --warning: #A77212;
+  --error: #C91F28;
+  --interactive: #1F6FD1;
 }
 
 body {

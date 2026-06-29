@@ -46,6 +46,9 @@ export interface Dictionary {
     feedback: string;
     noUpstream: string;
     language: string;
+    theme: string;
+    light: string;
+    dark: string;
   };
   home: {
     requestsRouted: string;
@@ -233,10 +236,18 @@ export interface Dictionary {
     defaultModelPoolTitle: string;
     defaultModelPoolDescription: string;
     addPoolModel: string;
+    importPoolJson: string;
+    exportPoolJson: string;
     saveDefaultPool: string;
     resetDefaultPool: string;
     removePoolModel: string;
     defaultPoolEmpty: string;
+    addPoolModelTitle: string;
+    importPoolJsonTitle: string;
+    importPoolJsonDescription: string;
+    importPoolJsonPlaceholder: string;
+    confirmAddPoolModel: string;
+    confirmImportPoolJson: string;
     poolModel: string;
     poolTier: string;
     poolInputPrice: string;
@@ -268,6 +279,11 @@ export interface Dictionary {
     msgPoolOutputInvalid: (model: string) => string;
     msgPoolCacheReadInvalid: (model: string) => string;
     msgPoolCacheWriteInvalid: (model: string) => string;
+    msgPoolTierInvalid: (model: string) => string;
+    msgPoolImportInvalidJson: string;
+    msgPoolImportInvalidShape: string;
+    msgPoolImportLoaded: (n: number) => string;
+    msgPoolExported: string;
   };
   budget: {
     title: string;

@@ -3,7 +3,9 @@
  * Space Mono ALL CAPS labels, dot indicator for active, OLED black
  */
 
+import { Moon, Sun } from "lucide-react";
 import { useI18n } from "../i18n";
+import { useTheme } from "../theme";
 
 interface Props {
   current: string;
@@ -35,7 +37,9 @@ const NAV: NavEntry[] = [
 
 export default function Sidebar({ current, onChange, upstream, isUp, version, feedbackPending }: Props) {
   const { t, locale, setLocale, isZh } = useI18n();
+  const { theme, toggleTheme } = useTheme();
   const sidebar = t.sidebar as unknown as Record<string, string>;
+  const nextThemeLabel = theme === "dark" ? t.sidebar.light : t.sidebar.dark;
   // CJK glyphs don't render well with the latin tracking baked into the design system.
   const trackTight = isZh ? "tracking-normal" : "tracking-[0.12em]";
   const trackItem = isZh ? "tracking-normal" : "tracking-[0.08em]";
@@ -83,8 +87,8 @@ export default function Sidebar({ current, onChange, upstream, isUp, version, fe
         })}
       </nav>
 
-      {/* Language toggle */}
-      <div className="px-4 pb-3">
+      {/* Preferences */}
+      <div className="flex items-center justify-between gap-3 px-4 pb-3">
         <div className="inline-flex items-center gap-[2px] rounded-pill border border-n-border bg-n-surface p-[2px] font-mono text-[10px]">
           {(["en", "zh"] as const).map((code) => {
             const isActive = locale === code;
@@ -101,6 +105,15 @@ export default function Sidebar({ current, onChange, upstream, isUp, version, fe
             );
           })}
         </div>
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={`${t.sidebar.theme}: ${nextThemeLabel}`}
+          title={`${t.sidebar.theme}: ${nextThemeLabel}`}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-n-border bg-n-surface text-n-disabled transition-colors hover:border-n-border-vis hover:text-n-primary"
+        >
+          {theme === "dark" ? <Sun size={14} strokeWidth={1.8} /> : <Moon size={14} strokeWidth={1.8} />}
+        </button>
       </div>
 
       {/* Status */}

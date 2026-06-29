@@ -17,6 +17,7 @@ import Explainer from "./components/Explainer";
 import ExplainerNew from "./components/ExplainerNew";
 import { LiveDataProvider, useLiveData } from "./state/LiveDataContext";
 import { I18nProvider, useI18n } from "./i18n";
+import { ThemeProvider } from "./theme";
 
 type Page = "home" | "playground" | "routing" | "models" | "activity" | "budget" | "feedback" | "connections" | "explain" | "explain_new";
 
@@ -71,9 +72,11 @@ function AppShell() {
 export default function App() {
   return (
     <I18nProvider>
-      <LiveDataProvider>
-        <AppShell />
-      </LiveDataProvider>
+      <ThemeProvider>
+        <LiveDataProvider>
+          <AppShell />
+        </LiveDataProvider>
+      </ThemeProvider>
     </I18nProvider>
   );
 }

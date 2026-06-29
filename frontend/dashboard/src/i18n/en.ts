@@ -53,6 +53,9 @@ const en: Dictionary = {
     feedback: "FEEDBACK",
     noUpstream: "NO UPSTREAM",
     language: "LANGUAGE",
+    theme: "THEME",
+    light: "LIGHT",
+    dark: "DARK",
   },
   home: {
     requestsRouted: "REQUESTS ROUTED",
@@ -240,10 +243,25 @@ const en: Dictionary = {
     defaultModelPoolTitle: "Constrain the router's available models",
     defaultModelPoolDescription: "When configured, route decisions choose from this pool first. Request allowed_models still narrows it further.",
     addPoolModel: "ADD MODEL",
+    importPoolJson: "IMPORT JSON",
+    exportPoolJson: "EXPORT JSON",
     saveDefaultPool: "SAVE POOL",
     resetDefaultPool: "RESET POOL",
     removePoolModel: "REMOVE",
     defaultPoolEmpty: "No default model pool configured. The router will use discovered models.",
+    addPoolModelTitle: "Add model to default pool",
+    importPoolJsonTitle: "Import default model pool JSON",
+    importPoolJsonDescription: "Paste an array of pool entries or an object containing default_model_pool. Import replaces the current unsaved draft.",
+    importPoolJsonPlaceholder: `[
+  {
+    "model": "openai/gpt-4o-mini",
+    "tier": "SIMPLE",
+    "pricing": { "input": 0.15, "output": 0.6 },
+    "capabilities": { "tool_calling": true, "vision": false, "reasoning": false, "free": false, "local": false, "responses": true }
+  }
+]`,
+    confirmAddPoolModel: "ADD TO POOL",
+    confirmImportPoolJson: "REPLACE DRAFT",
     poolModel: "MODEL",
     poolTier: "TIER",
     poolInputPrice: "INPUT",
@@ -275,6 +293,11 @@ const en: Dictionary = {
     msgPoolOutputInvalid: (model) => `Output price must be a non-negative number for ${model}.`,
     msgPoolCacheReadInvalid: (model) => `Cache read price must be non-negative for ${model}.`,
     msgPoolCacheWriteInvalid: (model) => `Cache write price must be non-negative for ${model}.`,
+    msgPoolTierInvalid: (model) => `Tier must be SIMPLE, MEDIUM, or COMPLEX for ${model}.`,
+    msgPoolImportInvalidJson: "Import JSON is invalid.",
+    msgPoolImportInvalidShape: "Import must be an array or an object with default_model_pool.",
+    msgPoolImportLoaded: (n) => `Imported ${n} model${n === 1 ? "" : "s"} into the draft pool.`,
+    msgPoolExported: "Default model pool exported.",
   },
   budget: {
     title: "BUDGET",
