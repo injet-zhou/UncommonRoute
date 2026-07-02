@@ -430,6 +430,7 @@ class ModelPoolEntry:
     tier: Tier
     pricing: ModelPricing
     capabilities: ModelCapabilities
+    served_quality: ServedQuality
 
 
 @dataclass(frozen=True, slots=True)

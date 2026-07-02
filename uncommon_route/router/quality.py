@@ -268,14 +268,19 @@ def apply_quality_guards(
     tier: Tier,
     lane: CapabilityLane,
     capabilities: dict[str, ModelCapabilities],
+    served_quality_overrides: dict[str, ServedQuality | str] | None = None,
     continuity_floor: ServedQuality | None = None,
     step_risk: str = "normal",
     agent_pressure: float = 0.0,
     is_agentic: bool = False,
     has_tool_results: bool = False,
 ) -> QualityGuardResult:
+    overrides = served_quality_overrides or {}
     quality_by_model = {
-        model: model_served_quality(model, lane, capabilities.get(model))
+        model: (
+            normalize_served_quality(overrides.get(model))
+            or model_served_quality(model, lane, capabilities.get(model))
+        )
         for model in candidates
     }
     target = target_served_quality(mode, tier)

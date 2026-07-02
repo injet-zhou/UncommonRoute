@@ -21,6 +21,7 @@ from uncommon_route.router.selector import select_from_pool
 from uncommon_route.router.types import (
     BanditConfig,
     CapabilityLane,
+    CandidateScore,
     ModelCapabilities,
     ModelPricing,
     RequestRequirements,
@@ -51,6 +52,28 @@ def test_target_served_quality_respects_mode_and_complexity() -> None:
     assert target_served_quality(RoutingMode.AUTO, Tier.COMPLEX) is ServedQuality.PREMIUM
     assert target_served_quality(RoutingMode.FAST, Tier.COMPLEX) is ServedQuality.PREMIUM
     assert target_served_quality(RoutingMode.BEST, Tier.SIMPLE) is ServedQuality.ECONOMY
+
+
+def test_quality_guards_use_configured_served_quality_overrides() -> None:
+    candidates = ["claude-opus-4-6", "gpt-5.5"]
+    caps = {model: ModelCapabilities(tool_calling=True, reasoning=True) for model in candidates}
+
+    guard = apply_quality_guards(
+        candidates,
+        mode=RoutingMode.AUTO,
+        tier=Tier.COMPLEX,
+        lane=CapabilityLane.GENERAL,
+        capabilities=caps,
+        served_quality_overrides={
+            "claude-opus-4-6": ServedQuality.PREMIUM,
+            "gpt-5.5": ServedQuality.BALANCED,
+        },
+    )
+
+    assert guard.allowed_models == ["claude-opus-4-6"]
+    assert guard.quality_by_model["claude-opus-4-6"] is ServedQuality.PREMIUM
+    assert guard.quality_by_model["gpt-5.5"] is ServedQuality.BALANCED
+    assert "served-quality=tier(premium,1/2)" in guard.notes
 
 
 def test_quality_guards_keep_public_tier_model_pools_disjoint() -> None:
@@ -88,6 +111,37 @@ def test_quality_guards_keep_public_tier_model_pools_disjoint() -> None:
     assert complex_guard.allowed_models == ["anthropic/claude-opus-4-7"]
     assert not (set(simple.allowed_models) & set(medium.allowed_models))
     assert not (set(medium.allowed_models) & set(complex_guard.allowed_models))
+
+
+def test_candidate_sort_keeps_stable_tie_order_by_default(monkeypatch) -> None:
+    import uncommon_route.router.selector as selector
+
+    monkeypatch.delenv("UNCOMMON_ROUTE_RANDOMIZE_TIE_ORDER", raising=False)
+    scores = [
+        CandidateScore(model="first", total=0.8, predicted_cost=0.1),
+        CandidateScore(model="second", total=0.8, predicted_cost=0.1),
+        CandidateScore(model="third", total=0.7, predicted_cost=0.1),
+    ]
+
+    selector._sort_candidate_scores(scores, key=lambda item: item.total, reverse=True)
+
+    assert [score.model for score in scores] == ["first", "second", "third"]
+
+
+def test_candidate_sort_can_randomize_tie_order_with_env(monkeypatch) -> None:
+    import uncommon_route.router.selector as selector
+
+    monkeypatch.setenv("UNCOMMON_ROUTE_RANDOMIZE_TIE_ORDER", "1")
+    monkeypatch.setattr(selector._rng, "shuffle", lambda values: values.reverse())
+    scores = [
+        CandidateScore(model="first", total=0.8, predicted_cost=0.1),
+        CandidateScore(model="second", total=0.8, predicted_cost=0.1),
+        CandidateScore(model="third", total=0.7, predicted_cost=0.1),
+    ]
+
+    selector._sort_candidate_scores(scores, key=lambda item: item.total, reverse=True)
+
+    assert [score.model for score in scores] == ["second", "first", "third"]
 
 
 def test_quality_prior_exact_match_keeps_full_confidence() -> None:

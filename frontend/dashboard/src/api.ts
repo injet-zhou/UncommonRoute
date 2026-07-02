@@ -121,6 +121,7 @@ export interface RoutingModeConfig {
 export interface DefaultModelPoolEntry {
   model: string;
   tier: "SIMPLE" | "MEDIUM" | "COMPLEX";
+  served_quality: "economy" | "balanced" | "premium";
   pricing: {
     input: number;
     output: number;
@@ -547,6 +548,26 @@ export const fetchTraces = (limit = 30, errorsOnly = false) =>
 
 export const fetchTraceDetail = (requestId: string) =>
   get<TraceRecord>(`/v1/traces/${encodeURIComponent(requestId)}`);
+
+export interface RouteDecisionSummary {
+  total_requests: number;
+  success_count: number;
+  error_count: number;
+  by_model: Record<string, number>;
+  by_tier: Record<string, number>;
+  by_served_quality: Record<string, number>;
+  by_status: Record<string, number>;
+  avg_route_latency_ms: number;
+}
+
+export interface RouteDecisionListResponse {
+  total_requests: number;
+  summary: RouteDecisionSummary;
+  items: TraceRecord[];
+}
+
+export const fetchRouteDecisions = (limit = 50, errorsOnly = false) =>
+  get<RouteDecisionListResponse>(`/v1/route-decisions?limit=${limit}${errorsOnly ? "&errors_only=1" : ""}`);
 
 export async function submitFeedback(
   requestId: string,

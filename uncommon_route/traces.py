@@ -454,6 +454,21 @@ class TraceStore:
             records = [record for record in records if record.error_code or record.status_code >= 400]
         return [_trace_payload(record) for record in records[:limit]]
 
+    def recent_for_endpoint(
+        self,
+        endpoint: str,
+        *,
+        limit: int | None = None,
+        errors_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        target = str(endpoint or "").strip()
+        records = [record for record in self.history() if record.endpoint == target]
+        if errors_only:
+            records = [record for record in records if record.error_code or record.status_code >= 400]
+        if limit is not None:
+            records = records[:limit]
+        return [_trace_payload(record) for record in records]
+
     def find(self, request_id: str) -> dict[str, Any] | None:
         target = str(request_id or "").strip()
         if not target:

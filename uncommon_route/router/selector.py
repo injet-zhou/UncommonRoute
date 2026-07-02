@@ -48,6 +48,7 @@ from uncommon_route.router.types import (
 
 import logging
 import math
+import os
 import random
 
 logger = logging.getLogger("uncommon-route")
@@ -56,6 +57,46 @@ logger = logging.getLogger("uncommon-route")
 _rng = random.Random()
 
 _UNKNOWN_MODEL_PRICING = ModelPricing(5.0, 25.0)
+_RANDOMIZE_TIE_ORDER_ENV = "UNCOMMON_ROUTE_RANDOMIZE_TIE_ORDER"
+_TRUTHY_ENV_VALUES = {"1", "true", "yes", "on"}
+
+
+def _randomize_tie_order_enabled() -> bool:
+    return os.environ.get(_RANDOMIZE_TIE_ORDER_ENV, "").strip().lower() in _TRUTHY_ENV_VALUES
+
+
+def _tie_bucket(value: object) -> object:
+    if isinstance(value, float):
+        return round(value, 12)
+    if isinstance(value, tuple):
+        return tuple(_tie_bucket(item) for item in value)
+    if isinstance(value, list):
+        return tuple(_tie_bucket(item) for item in value)
+    return value
+
+
+def _sort_candidate_scores(
+    scores: list[CandidateScore],
+    *,
+    key,
+    reverse: bool = False,
+) -> None:
+    scores.sort(key=key, reverse=reverse)
+    if len(scores) < 2 or not _randomize_tie_order_enabled():
+        return
+
+    start = 0
+    current_bucket = _tie_bucket(key(scores[0]))
+    for index in range(1, len(scores) + 1):
+        next_bucket = _tie_bucket(key(scores[index])) if index < len(scores) else None
+        if next_bucket == current_bucket:
+            continue
+        if index - start > 1:
+            group = scores[start:index]
+            _rng.shuffle(group)
+            scores[start:index] = group
+        start = index
+        current_bucket = next_bucket
 
 
 def _pricing_for_model(model: str, pricing: dict[str, ModelPricing]) -> ModelPricing:
@@ -307,6 +348,7 @@ def select_model(
     selection_weights: SelectionWeights | None = None,
     bandit_config: BanditConfig | None = None,
     model_experience: object | None = None,
+    served_quality_overrides: dict[str, ServedQuality | str] | None = None,
 ) -> RoutingDecision:
     pricing = DEFAULT_MODEL_PRICING if pricing is None else pricing
     capabilities = {} if model_capabilities is None else model_capabilities
@@ -384,6 +426,7 @@ def select_model(
         tier=tier,
         lane=lane,
         capabilities=capabilities,
+        served_quality_overrides=served_quality_overrides,
         continuity_floor=effective_features.continuity_quality_floor,
         step_risk=effective_features.step_risk,
         agent_pressure=effective_features.agent_pressure,
@@ -444,7 +487,7 @@ def select_model(
         bandit_config=effective_bandit,
         model_experience=model_experience,
     )
-    candidate_scores.sort(key=lambda item: item.total, reverse=True)
+    _sort_candidate_scores(candidate_scores, key=lambda item: item.total, reverse=True)
     if hard_constraints.max_cost is not None:
         affordable_scores = [
             item for item in candidate_scores
@@ -1050,7 +1093,7 @@ def _order_routine_fallback_chain(
         return (overbuy, abs(rank_delta), score.predicted_cost, -score.total)
 
     remaining = [score for score in ranked if score.model != selected.model]
-    remaining.sort(key=fallback_key)
+    _sort_candidate_scores(remaining, key=fallback_key)
     return [selected, *remaining]
 
 
@@ -1272,6 +1315,7 @@ def select_from_pool(
     calibration_sample_count: int = 0,
     calibration_temperature: float = 1.0,
     calibration_applied_tags: tuple[str, ...] = (),
+    served_quality_overrides: dict[str, ServedQuality | str] | None = None,
 ) -> RoutingDecision:
     """Select the best model from the full discovered pool.
 
@@ -1333,6 +1377,7 @@ def select_from_pool(
         tier=tier,
         lane=lane,
         capabilities=capabilities,
+        served_quality_overrides=served_quality_overrides,
         continuity_floor=effective_features.continuity_quality_floor,
         step_risk=effective_features.step_risk,
         agent_pressure=effective_features.agent_pressure,
@@ -1580,12 +1625,12 @@ def select_from_pool(
 
     gated = [s for s in ranked if s.predicted_quality >= quality_gate]
     if gated:
-        gated.sort(key=lambda s: s.total, reverse=True)
+        _sort_candidate_scores(gated, key=lambda s: s.total, reverse=True)
         below = [s for s in ranked if s.predicted_quality < quality_gate]
-        below.sort(key=lambda s: s.total, reverse=True)
+        _sort_candidate_scores(below, key=lambda s: s.total, reverse=True)
         ranked = gated + below
     else:
-        ranked.sort(key=lambda s: s.predicted_quality, reverse=True)
+        _sort_candidate_scores(ranked, key=lambda s: s.predicted_quality, reverse=True)
 
     ranked, cost_guard_note = _apply_cost_sanity_guard(
         ranked,

@@ -159,6 +159,12 @@ _LOCAL_CLIENT_HOSTS = {"127.0.0.1", "::1", "localhost"}
 _ADMIN_ENV_VAR = "UNCOMMON_ROUTE_ADMIN_TOKEN"
 
 
+def _terminal_info(message: str, *args: Any) -> None:
+    text = message % args if args else message
+    logger.info(text)
+    print(f"[UncommonRoute] {text}", flush=True)
+
+
 @dataclass(frozen=True, slots=True)
 class TransportDecision:
     requested_transport: str
@@ -3223,6 +3229,7 @@ def create_app(
             "served_quality_target": decision.served_quality_target.value,
             "served_quality_floor": decision.served_quality_floor.value if decision.served_quality_floor is not None else "",
             "capability_lane": decision.capability_lane.value,
+            "complexity": round(decision.complexity, 6),
             "estimated_cost": round(decision.cost_estimate, 8),
             "baseline_cost": round(decision.baseline_cost, 8),
             "savings": round(decision.savings, 6),
@@ -3244,6 +3251,194 @@ def create_app(
         return {
             "model": decision.model,
             "metadata": metadata,
+        }
+
+    def _route_decision_context(
+        body: dict[str, Any],
+        request: Request,
+    ) -> dict[str, Any]:
+        try:
+            normalized_body, _error = _normalize_selector_body(
+                body,
+                default_mode=_routing_store.default_mode(),
+            )
+        except Exception:
+            normalized_body = None
+        source = normalized_body if normalized_body is not None else body
+        try:
+            prompt, _system_prompt, _max_tokens = _extract_prompt(source)
+        except Exception:
+            prompt = ""
+        preview_source = prompt.strip().replace("\n", " ")
+        prompt_preview = (preview_source[:80] + "...") if len(preview_source) > 80 else preview_source
+        try:
+            session_id = _resolve_session_id(request, source)
+        except Exception:
+            session_id = None
+        try:
+            session_v2_inputs = _extract_session_v2_inputs(request, source)
+        except Exception:
+            session_v2_inputs = {}
+        return {
+            "requested_model": str(source.get("model") or "").strip().lower(),
+            "session_id": session_id,
+            "streaming": bool(source.get("stream")),
+            "prompt_preview": prompt_preview,
+            "prompt_hash": trace_prompt_hash(prompt),
+            "session_v2_inputs": session_v2_inputs,
+        }
+
+    def _record_route_decision_success(
+        *,
+        request_id: str,
+        body: dict[str, Any],
+        request: Request,
+        payload: dict[str, Any],
+        latency_us: float,
+    ) -> None:
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        context = _route_decision_context(body, request)
+        model = str(payload.get("model") or "")
+        tier = str(metadata.get("tier") or "")
+        served_quality = str(metadata.get("served_quality") or "")
+        route_latency_ms = latency_us / 1000.0
+        _traces.record(RequestTrace(
+            timestamp=time.time(),
+            request_id=request_id,
+            requested_model=str(metadata.get("requested_model") or context["requested_model"]),
+            model=model,
+            status_code=200,
+            mode=str(metadata.get("mode") or "auto"),
+            tier=tier,
+            decision_tier=tier,
+            served_quality=served_quality,
+            served_quality_target=str(metadata.get("served_quality_target") or ""),
+            served_quality_floor=str(metadata.get("served_quality_floor") or ""),
+            capability_lane=str(metadata.get("capability_lane") or ""),
+            method=str(metadata.get("method") or "route-decision"),
+            api_format="openai",
+            endpoint="route_decision",
+            is_virtual=True,
+            session_id=context["session_id"],
+            streaming=bool(context["streaming"]),
+            prompt_preview=str(context["prompt_preview"]),
+            prompt_hash=str(context["prompt_hash"]),
+            step_type=str((metadata.get("routing_features") or {}).get("step_type") or "general")
+            if isinstance(metadata.get("routing_features"), dict)
+            else "general",
+            route_reasoning=str(metadata.get("reasoning") or ""),
+            confidence=float(metadata.get("confidence") or 0.0),
+            raw_confidence=float(metadata.get("raw_confidence") or 0.0),
+            confidence_source=str(metadata.get("confidence_source") or ""),
+            complexity=float(metadata.get("complexity") or 0.33),
+            estimated_cost=float(metadata.get("estimated_cost") or 0.0),
+            baseline_cost=float(metadata.get("baseline_cost") or 0.0),
+            savings=float(metadata.get("savings") or 0.0),
+            latency_us=latency_us,
+            route_latency_ms=route_latency_ms,
+            constraint_tags=list(metadata.get("constraint_tags") or []),
+            hint_tags=list(metadata.get("hint_tags") or []),
+            routing_features_payload=dict(metadata.get("routing_features") or {}),
+            fallback_chain_payload=list(metadata.get("fallback_chain") or []),
+            candidate_scores_payload=list(metadata.get("candidate_scores") or []),
+            **context["session_v2_inputs"],
+        ))
+        _terminal_info(
+            "route-decision request_id=%s requested=%s model=%s tier=%s served_quality=%s "
+            "complexity=%.3f confidence=%.3f method=%s latency_ms=%.2f",
+            request_id,
+            metadata.get("requested_model") or context["requested_model"],
+            model,
+            tier,
+            served_quality,
+            float(metadata.get("complexity") or 0.33),
+            float(metadata.get("confidence") or 0.0),
+            metadata.get("method") or "route-decision",
+            route_latency_ms,
+        )
+
+    def _record_route_decision_failure(
+        *,
+        request_id: str,
+        body: dict[str, Any],
+        request: Request,
+        status_code: int,
+        error_code: str,
+        error_message: str,
+        latency_us: float,
+    ) -> None:
+        context = _route_decision_context(body, request)
+        route_latency_ms = latency_us / 1000.0
+        _traces.record(RequestTrace(
+            timestamp=time.time(),
+            request_id=request_id,
+            requested_model=str(context["requested_model"]),
+            model="",
+            status_code=status_code,
+            mode="auto",
+            tier="",
+            decision_tier="",
+            method="route-decision",
+            api_format="openai",
+            endpoint="route_decision",
+            is_virtual=True,
+            session_id=context["session_id"],
+            streaming=bool(context["streaming"]),
+            prompt_preview=str(context["prompt_preview"]),
+            prompt_hash=str(context["prompt_hash"]),
+            route_reasoning=error_message,
+            latency_us=latency_us,
+            route_latency_ms=route_latency_ms,
+            error_code=error_code,
+            error_stage="routing",
+            error_message=error_message,
+            **context["session_v2_inputs"],
+        ))
+        _terminal_info(
+            "route-decision request_id=%s requested=%s status=%s error_code=%s error=%s latency_ms=%.2f",
+            request_id,
+            context["requested_model"],
+            status_code,
+            error_code,
+            error_message,
+            route_latency_ms,
+        )
+
+    def _route_decisions_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
+        by_model: dict[str, int] = {}
+        by_tier: dict[str, int] = {}
+        by_served_quality: dict[str, int] = {}
+        by_status: dict[str, int] = {}
+        error_count = 0
+        total_latency = 0.0
+        latency_count = 0
+        for record in records:
+            model = str(record.get("model") or "")
+            if model:
+                by_model[model] = by_model.get(model, 0) + 1
+            tier = str(record.get("decision_tier") or record.get("tier") or "")
+            if tier:
+                by_tier[tier] = by_tier.get(tier, 0) + 1
+            quality = str(record.get("served_quality") or "")
+            if quality:
+                by_served_quality[quality] = by_served_quality.get(quality, 0) + 1
+            status = str(record.get("status_code") or 0)
+            by_status[status] = by_status.get(status, 0) + 1
+            if record.get("error_code") or int(record.get("status_code") or 0) >= 400:
+                error_count += 1
+            latency = float(record.get("route_latency_ms") or 0.0)
+            if latency > 0:
+                total_latency += latency
+                latency_count += 1
+        return {
+            "total_requests": len(records),
+            "success_count": len(records) - error_count,
+            "error_count": error_count,
+            "by_model": by_model,
+            "by_tier": by_tier,
+            "by_served_quality": by_served_quality,
+            "by_status": by_status,
+            "avg_route_latency_ms": round(total_latency / latency_count, 3) if latency_count else 0.0,
         }
 
     def _build_route_decision(body: dict[str, Any], request: Request) -> dict[str, Any]:
@@ -3292,6 +3487,7 @@ def create_app(
         default_pool = list(_routing_config.default_model_pool)
         default_pool_models = [entry.model for entry in default_pool]
         default_pool_tiers = {entry.model: entry.tier for entry in default_pool}
+        default_pool_served_quality = {entry.model: entry.served_quality for entry in default_pool}
 
         if default_pool:
             available_models = default_pool_models
@@ -3299,6 +3495,7 @@ def create_app(
             pricing = _pool_pricing_overlay(default_pool)
             model_capabilities = _pool_capabilities_overlay(default_pool)
             available_model_tiers = default_pool_tiers
+            served_quality_overrides = default_pool_served_quality
         else:
             user_keyed = _providers.keyed_models() or None
             base_available_models = _mapper.routable_models if _mapper.discovered else list(DEFAULT_MODEL_PRICING.keys())
@@ -3308,6 +3505,7 @@ def create_app(
             pricing = _get_pricing()
             model_capabilities = _routing_config.model_capabilities
             available_model_tiers = None
+            served_quality_overrides = None
 
         if allowed_models and default_pool:
             pool_set = set(default_pool_models)
@@ -3333,6 +3531,7 @@ def create_app(
             pricing=pricing,
             available_models=available_models or None,
             available_model_tiers=available_model_tiers,
+            model_served_quality_overrides=served_quality_overrides,
             model_capabilities=model_capabilities,
             messages=normalized_body.get("messages"),
             record_lifecycle=False,
@@ -4005,6 +4204,23 @@ def create_app(
             "items": _traces.recent(limit=limit, errors_only=errors_only),
         })
 
+    async def handle_route_decisions(request: Request) -> JSONResponse:
+        denied = _admin_auth_failure(request)
+        if denied is not None:
+            return denied
+        limit = max(1, min(int(request.query_params.get("limit", "50")), 200))
+        errors_only = request.query_params.get("errors_only", "").strip().lower() in {"1", "true", "yes"}
+        all_records = _traces.recent_for_endpoint("route_decision")
+        return JSONResponse({
+            "total_requests": len(all_records),
+            "summary": _route_decisions_summary(all_records),
+            "items": _traces.recent_for_endpoint(
+                "route_decision",
+                limit=limit,
+                errors_only=errors_only,
+            ),
+        })
+
     async def handle_trace_detail(request: Request) -> JSONResponse:
         denied = _admin_auth_failure(request)
         if denied is not None:
@@ -4039,6 +4255,8 @@ def create_app(
 
     async def handle_route_decision(request: Request) -> JSONResponse:
         """POST /v1/route-decision — return a model decision without forwarding upstream."""
+        request_id = uuid.uuid4().hex[:12]
+        route_start = time.perf_counter_ns()
         try:
             body = await request.json()
         except Exception:
@@ -4046,11 +4264,54 @@ def create_app(
         if not isinstance(body, dict):
             return JSONResponse({"error": "request body must be an object"}, status_code=400)
         try:
-            return JSONResponse(_build_route_decision(dict(body), request))
+            payload = _build_route_decision(dict(body), request)
+            metadata = payload.setdefault("metadata", {})
+            if isinstance(metadata, dict):
+                metadata["request_id"] = request_id
+            latency_us = (time.perf_counter_ns() - route_start) / 1000
+            _record_route_decision_success(
+                request_id=request_id,
+                body=dict(body),
+                request=request,
+                payload=payload,
+                latency_us=latency_us,
+            )
+            return JSONResponse(
+                payload,
+                headers={"x-uncommon-route-request-id": request_id},
+            )
         except RoutingInfeasibleError as exc:
-            return JSONResponse(_routing_infeasible_payload(exc), status_code=400)
+            latency_us = (time.perf_counter_ns() - route_start) / 1000
+            _record_route_decision_failure(
+                request_id=request_id,
+                body=dict(body),
+                request=request,
+                status_code=400,
+                error_code=exc.infeasibility.code.value,
+                error_message=exc.infeasibility.message,
+                latency_us=latency_us,
+            )
+            return JSONResponse(
+                _routing_infeasible_payload(exc),
+                status_code=400,
+                headers={"x-uncommon-route-request-id": request_id},
+            )
         except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
+            latency_us = (time.perf_counter_ns() - route_start) / 1000
+            _record_route_decision_failure(
+                request_id=request_id,
+                body=dict(body),
+                request=request,
+                status_code=400,
+                error_code="invalid_request",
+                error_message=str(exc),
+                latency_us=latency_us,
+            )
+            return JSONResponse(
+                {"error": str(exc)},
+                status_code=400,
+                headers={"x-uncommon-route-request-id": request_id},
+            )
 
     async def handle_route_preview(request: Request) -> JSONResponse:
         """POST /v1/route-preview — preview routing decision without sending request."""
@@ -6302,6 +6563,7 @@ def create_app(
         Route("/v1/stats/recent", handle_recent, methods=["GET"]),
         Route("/v1/events/stream", handle_events_stream, methods=["GET"]),
         Route("/v1/traces", handle_traces, methods=["GET"]),
+        Route("/v1/route-decisions", handle_route_decisions, methods=["GET"]),
         Route("/v1/traces/{request_id:str}", handle_trace_detail, methods=["GET"]),
         Route(
             "/v1/sessions/{session_id:str}/conversation",

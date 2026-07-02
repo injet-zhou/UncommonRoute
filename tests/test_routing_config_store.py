@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from uncommon_route.router.types import RoutingMode, Tier
+from uncommon_route.router.types import RoutingMode, ServedQuality, Tier
 from uncommon_route.routing_config_store import InMemoryRoutingConfigStorage, RoutingConfigStore
 
 
@@ -104,6 +104,7 @@ def test_default_model_pool_persists_pricing_and_capabilities() -> None:
         {
             "model": "custom/simple",
             "tier": "SIMPLE",
+            "served_quality": "premium",
             "pricing": {"input": 0.1, "output": 0.2, "cache_read": 0.03, "cache_write": 0.04},
             "capabilities": {"tool_calling": True, "vision": True, "reasoning": False},
         },
@@ -115,12 +116,16 @@ def test_default_model_pool_persists_pricing_and_capabilities() -> None:
     ])
 
     assert [entry["model"] for entry in payload["default_model_pool"]] == ["custom/simple", "custom/medium"]
+    assert payload["default_model_pool"][0]["served_quality"] == "premium"
+    assert payload["default_model_pool"][1]["served_quality"] == "balanced"
     assert payload["default_model_pool"][0]["pricing"]["cache_read"] == 0.03
     assert payload["default_model_pool"][0]["capabilities"]["tool_calling"] is True
 
     reloaded = RoutingConfigStore(storage=storage)
     cfg = reloaded.config()
     assert [entry.model for entry in cfg.default_model_pool] == ["custom/simple", "custom/medium"]
+    assert cfg.default_model_pool[0].served_quality is ServedQuality.PREMIUM
+    assert cfg.default_model_pool[1].served_quality is ServedQuality.BALANCED
     assert cfg.default_model_pool[0].pricing.cached_input_price == 0.03
     assert cfg.model_capabilities["custom/simple"].vision is True
 
@@ -134,6 +139,20 @@ def test_default_model_pool_requires_input_and_output_pricing() -> None:
                 "model": "custom/simple",
                 "tier": "SIMPLE",
                 "pricing": {"input": 0.1},
+            }
+        ])
+
+
+def test_default_model_pool_rejects_invalid_served_quality() -> None:
+    store = RoutingConfigStore(storage=InMemoryRoutingConfigStorage())
+
+    with pytest.raises(ValueError, match="served_quality must be economy, balanced, or premium"):
+        store.set_default_model_pool([
+            {
+                "model": "custom/simple",
+                "tier": "SIMPLE",
+                "served_quality": "elite",
+                "pricing": {"input": 0.1, "output": 0.2},
             }
         ])
 

@@ -25,6 +25,7 @@ const NAV: NavEntry[] = [
   { kind: "item", id: "home", labelKey: "home" },
   { kind: "item", id: "playground", labelKey: "playground" },
   { kind: "item", id: "explain_new", labelKey: "explain" },
+  { kind: "item", id: "decisions", labelKey: "decisions" },
   { kind: "item", id: "activity", labelKey: "activity" },
   { kind: "divider", labelKey: "configure" },
   { kind: "item", id: "routing", labelKey: "routing" },

@@ -17,11 +17,17 @@ from uncommon_route.router.types import (
     ModelPricing,
     RoutingConfig,
     RoutingMode,
+    ServedQuality,
     Tier,
     TierConfig,
 )
 
 _DATA_DIR = data_dir()
+_DEFAULT_SERVED_QUALITY_BY_TIER = {
+    Tier.SIMPLE: ServedQuality.ECONOMY,
+    Tier.MEDIUM: ServedQuality.BALANCED,
+    Tier.COMPLEX: ServedQuality.PREMIUM,
+}
 
 
 class RoutingConfigStorage(ABC):
@@ -204,6 +210,23 @@ def _capabilities_from_payload(
     return ModelCapabilities(**values)
 
 
+def _served_quality_from_payload(
+    payload: dict[str, Any],
+    tier: Tier,
+    *,
+    strict: bool = False,
+) -> ServedQuality:
+    raw = payload.get("served_quality", payload.get("serve_quality"))
+    if raw is None:
+        return _DEFAULT_SERVED_QUALITY_BY_TIER[tier]
+    try:
+        return ServedQuality(str(raw).strip().lower())
+    except ValueError as exc:
+        if strict:
+            raise ValueError("served_quality must be economy, balanced, or premium") from exc
+        return _DEFAULT_SERVED_QUALITY_BY_TIER[tier]
+
+
 def _serialize_pool_entry(entry: ModelPoolEntry) -> dict[str, Any]:
     pricing: dict[str, Any] = {
         "input": entry.pricing.input_price,
@@ -216,6 +239,7 @@ def _serialize_pool_entry(entry: ModelPoolEntry) -> dict[str, Any]:
     return {
         "model": entry.model,
         "tier": entry.tier.value,
+        "served_quality": entry.served_quality.value,
         "pricing": pricing,
         "capabilities": {
             "tool_calling": entry.capabilities.tool_calling,
@@ -260,11 +284,13 @@ def _sanitize_default_model_pool(raw: Any, *, strict: bool = False) -> list[Mode
         if model in seen:
             continue
         capabilities = _capabilities_from_payload(model, pricing, item)
+        served_quality = _served_quality_from_payload(item, tier, strict=strict)
         entries.append(ModelPoolEntry(
             model=model,
             tier=tier,
             pricing=pricing,
             capabilities=capabilities,
+            served_quality=served_quality,
         ))
         seen.add(model)
     return entries

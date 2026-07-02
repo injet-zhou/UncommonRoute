@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 
 import httpx
 import pytest
@@ -27,6 +28,7 @@ from uncommon_route.routing_config_store import InMemoryRoutingConfigStorage, Ro
 import uncommon_route.scene_store as scene_store_module
 from uncommon_route.semantic import SemanticCallResult, SideChannelConfig, SideChannelTaskConfig
 from uncommon_route.spend_control import InMemorySpendControlStorage, SpendControl
+from uncommon_route.stats import InMemoryRouteStatsStorage, RouteStats
 from uncommon_route.traces import InMemoryTraceStorage, RequestTrace, TraceStore
 from uncommon_route.router.types import (
     CapabilityLane,
@@ -1686,6 +1688,8 @@ class TestRouteDecisionEndpoint:
         return create_app(
             upstream="",
             spend_control=SpendControl(storage=InMemorySpendControlStorage()),
+            route_stats=RouteStats(storage=InMemoryRouteStatsStorage()),
+            trace_store=TraceStore(storage=InMemoryTraceStorage()),
             routing_config_store=store,
         )
 
@@ -1717,10 +1721,80 @@ class TestRouteDecisionEndpoint:
         assert "tier" not in data
         metadata = data["metadata"]
         assert metadata["tier"] == "MEDIUM"
+        assert metadata["served_quality"] == "balanced"
         assert metadata["mode"] == "auto"
         assert metadata["requested_model"] == "openai/gpt-4o-mini"
+        assert metadata["request_id"]
+        assert isinstance(metadata["complexity"], float)
         assert metadata["candidate_scores"][0]["model"] == "custom/medium"
         assert "model-subset" in metadata["constraint_tags"]
+
+    def test_route_decision_records_api_activity_without_stats_pollution(self, caplog: pytest.LogCaptureFixture) -> None:
+        store = self._store_with_pool()
+        app = self._app(store)
+
+        async def run() -> tuple[httpx.Response, httpx.Response, httpx.Response]:
+            transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                with caplog.at_level(logging.INFO, logger="uncommon-route"):
+                    resp = await client.post("/v1/route-decision", json={
+                        "model": "uncommon-route/auto",
+                        "messages": [{"role": "user", "content": "Return a compact JSON object for status ok."}],
+                        "response_format": {"type": "json_schema"},
+                        "allowed_models": ["custom/simple", "custom/medium"],
+                    })
+                listing = await client.get("/v1/route-decisions?limit=10")
+                stats = await client.get("/v1/stats")
+                return resp, listing, stats
+
+        resp, listing, stats = asyncio.run(run())
+
+        assert resp.status_code == 200
+        request_id = resp.json()["metadata"]["request_id"]
+        assert resp.headers["x-uncommon-route-request-id"] == request_id
+        assert any("route-decision request_id=" in rec.message for rec in caplog.records)
+
+        assert listing.status_code == 200
+        payload = listing.json()
+        assert payload["total_requests"] == 1
+        assert payload["summary"]["total_requests"] == 1
+        assert payload["summary"]["success_count"] == 1
+        assert payload["summary"]["by_model"] == {"custom/medium": 1}
+        assert payload["items"][0]["request_id"] == request_id
+        assert payload["items"][0]["endpoint"] == "route_decision"
+        assert payload["items"][0]["served_quality"] == "balanced"
+        assert payload["items"][0]["complexity"] == resp.json()["metadata"]["complexity"]
+
+        assert stats.status_code == 200
+        assert stats.json()["total_requests"] == 0
+
+    def test_failed_route_decision_is_visible_in_error_filter(self) -> None:
+        store = self._store_with_pool()
+        app = self._app(store)
+
+        async def run() -> tuple[httpx.Response, httpx.Response]:
+            transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                resp = await client.post("/v1/route-decision", json={
+                    "model": "uncommon-route/auto",
+                    "messages": [{"role": "user", "content": "hello"}],
+                    "allowed_models": ["other/model"],
+                })
+                listing = await client.get("/v1/route-decisions?errors_only=1")
+                return resp, listing
+
+        resp, listing = asyncio.run(run())
+
+        assert resp.status_code == 400
+        request_id = resp.headers["x-uncommon-route-request-id"]
+
+        assert listing.status_code == 200
+        payload = listing.json()
+        assert payload["summary"]["error_count"] == 1
+        assert len(payload["items"]) == 1
+        assert payload["items"][0]["request_id"] == request_id
+        assert payload["items"][0]["status_code"] == 400
+        assert payload["items"][0]["error_code"] == "allowlist_exhausted"
 
     def test_route_decision_returns_400_when_allowed_models_exhaust_tier_pool(self) -> None:
         store = self._store_with_pool()

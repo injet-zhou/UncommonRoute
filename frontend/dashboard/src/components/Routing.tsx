@@ -19,8 +19,10 @@ import type { Dictionary } from "../i18n/types";
 
 const MODES = ["auto", "fast", "best"] as const;
 const TIERS = ["SIMPLE", "MEDIUM", "COMPLEX"] as const;
+const SERVED_QUALITIES = ["economy", "balanced", "premium"] as const;
 type ModeName = (typeof MODES)[number];
 type TierName = (typeof TIERS)[number];
+type ServedQualityName = (typeof SERVED_QUALITIES)[number];
 
 interface DraftState {
   primary: string;
@@ -32,6 +34,7 @@ interface ModelPoolDraft {
   key: string;
   model: string;
   tier: TierName;
+  servedQuality: ServedQualityName;
   input: string;
   output: string;
   cacheRead: string;
@@ -730,7 +733,7 @@ function PoolModelModal({
           </button>
         </div>
 
-        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-[1fr_160px]">
+        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-[1fr_160px_180px]">
           <PoolField label={t.routing.poolModel}>
             <input
               list="routing-model-options"
@@ -744,7 +747,10 @@ function PoolModelModal({
           <PoolField label={t.routing.poolTier}>
             <select
               value={draft.tier}
-              onChange={(e) => onChange({ tier: e.target.value as TierName })}
+              onChange={(e) => {
+                const tier = e.target.value as TierName;
+                onChange({ tier, servedQuality: defaultServedQualityForTier(tier) });
+              }}
               disabled={!editable}
               className="h-10 w-full rounded-compact border border-n-border-vis bg-n-black px-3 font-mono text-[12px] text-n-primary focus:border-n-display focus:outline-none disabled:opacity-50"
             >
@@ -754,6 +760,14 @@ function PoolModelModal({
                 </option>
               ))}
             </select>
+          </PoolField>
+          <PoolField label={t.routing.poolServedQuality}>
+            <ServedQualitySelect
+              value={draft.servedQuality}
+              editable={editable}
+              t={t}
+              onChange={(servedQuality) => onChange({ servedQuality })}
+            />
           </PoolField>
         </div>
 
@@ -926,11 +940,12 @@ function ModelPoolEditor({
 
   return (
     <div className="mt-5 overflow-x-auto">
-      <table className="min-w-[930px] w-full border-separate border-spacing-0 text-left">
+      <table className="min-w-[1240px] w-full border-separate border-spacing-0 text-left">
         <thead>
           <tr className="border-b border-n-border">
             <PoolHeader label={t.routing.poolModel} className="w-[260px]" />
             <PoolHeader label={t.routing.poolTier} className="w-[132px]" />
+            <PoolHeader label={t.routing.poolServedQuality} className="w-[150px]" />
             <PoolHeader label={t.routing.poolInputPrice} className="w-[112px]" />
             <PoolHeader label={t.routing.poolOutputPrice} className="w-[112px]" />
             <PoolHeader label={t.routing.poolCacheRead} className="w-[112px]" />
@@ -955,7 +970,10 @@ function ModelPoolEditor({
               <td className="border-t border-n-border py-3 pr-3 align-top">
                 <select
                   value={row.tier}
-                  onChange={(e) => onChange(row.key, { tier: e.target.value as TierName })}
+                  onChange={(e) => {
+                    const tier = e.target.value as TierName;
+                    onChange(row.key, { tier, servedQuality: defaultServedQualityForTier(tier) });
+                  }}
                   disabled={!editable}
                   className="h-10 w-full rounded-compact border border-n-border-vis bg-n-black px-3 font-mono text-[12px] text-n-primary focus:border-n-display focus:outline-none disabled:opacity-50"
                 >
@@ -965,6 +983,14 @@ function ModelPoolEditor({
                     </option>
                   ))}
                 </select>
+              </td>
+              <td className="border-t border-n-border py-3 pr-3 align-top">
+                <ServedQualitySelect
+                  value={row.servedQuality}
+                  editable={editable}
+                  t={t}
+                  onChange={(servedQuality) => onChange(row.key, { servedQuality })}
+                />
               </td>
               <PoolPriceCell
                 value={row.input}
@@ -1019,6 +1045,33 @@ function PoolHeader({ label, className = "" }: { label: string; className?: stri
     <th className={`border-b border-n-border pb-2 pr-3 font-mono text-[11px] uppercase tracking-wider text-n-disabled ${className}`}>
       {label}
     </th>
+  );
+}
+
+function ServedQualitySelect({
+  value,
+  editable,
+  t,
+  onChange,
+}: {
+  value: ServedQualityName;
+  editable: boolean;
+  t: Dictionary;
+  onChange: (value: ServedQualityName) => void;
+}) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value as ServedQualityName)}
+      disabled={!editable}
+      className="h-10 w-full rounded-compact border border-n-border-vis bg-n-black px-3 font-mono text-[12px] uppercase text-n-primary focus:border-n-display focus:outline-none disabled:opacity-50"
+    >
+      {SERVED_QUALITIES.map((quality) => (
+        <option key={quality} value={quality}>
+          {servedQualityLabel(quality, t)}
+        </option>
+      ))}
+    </select>
   );
 }
 
@@ -1178,10 +1231,12 @@ function buildDrafts(config: RoutingConfigState): Record<string, DraftState> {
 }
 
 function createPoolDraft(entry?: DefaultModelPoolEntry): ModelPoolDraft {
+  const tier = entry?.tier ?? "SIMPLE";
   return {
     key: createPoolKey(),
     model: entry?.model ?? "",
-    tier: entry?.tier ?? "SIMPLE",
+    tier,
+    servedQuality: normalizeServedQuality(entry?.served_quality) ?? defaultServedQualityForTier(tier),
     input: formatPriceDraft(entry?.pricing.input),
     output: formatPriceDraft(entry?.pricing.output),
     cacheRead: formatPriceDraft(entry?.pricing.cache_read),
@@ -1221,6 +1276,7 @@ function normalizePoolDrafts(rows: ModelPoolDraft[], t: Dictionary): DefaultMode
     entries.push({
       model,
       tier: row.tier,
+      served_quality: row.servedQuality,
       pricing: {
         input,
         output,
@@ -1282,10 +1338,15 @@ function createPoolDraftFromImport(item: unknown, t: Dictionary): ModelPoolDraft
   if (!isRecord(item)) return t.routing.msgPoolImportInvalidShape;
   const pricing = isRecord(item.pricing) ? item.pricing : {};
   const capabilities = isRecord(item.capabilities) ? item.capabilities : {};
+  const tier = stringifyDraftValue(item.tier).toUpperCase() as TierName;
+  const servedQuality = normalizeServedQuality(
+    stringifyDraftValue(item.served_quality ?? item.serve_quality),
+  ) ?? defaultServedQualityForTier(tier);
   return {
     key: createPoolKey(),
     model: stringifyDraftValue(item.model),
-    tier: stringifyDraftValue(item.tier).toUpperCase() as TierName,
+    tier,
+    servedQuality,
     input: stringifyDraftValue(pricing.input ?? pricing.input_price),
     output: stringifyDraftValue(pricing.output ?? pricing.output_price),
     cacheRead: stringifyDraftValue(pricing.cache_read ?? pricing.cached_input ?? pricing.cached_input_price),
@@ -1329,6 +1390,32 @@ function parseCsv(value: string): string[] {
 
 function createPoolKey(): string {
   return `pool:${Date.now()}:${Math.random().toString(16).slice(2)}`;
+}
+
+function defaultServedQualityForTier(tier: TierName): ServedQualityName {
+  if (tier === "COMPLEX") return "premium";
+  if (tier === "MEDIUM") return "balanced";
+  return "economy";
+}
+
+function normalizeServedQuality(value: unknown): ServedQualityName | null {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return isServedQualityName(normalized) ? normalized : null;
+}
+
+function isServedQualityName(value: string): value is ServedQualityName {
+  return (SERVED_QUALITIES as readonly string[]).includes(value);
+}
+
+function servedQualityLabel(value: ServedQualityName, t: Dictionary): string {
+  switch (value) {
+    case "premium":
+      return t.routing.poolQualityPremium;
+    case "balanced":
+      return t.routing.poolQualityBalanced;
+    default:
+      return t.routing.poolQualityEconomy;
+  }
 }
 
 function isTierName(value: unknown): value is TierName {

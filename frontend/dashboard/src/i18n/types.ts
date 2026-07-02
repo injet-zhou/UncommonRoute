@@ -39,6 +39,7 @@ export interface Dictionary {
     playground: string;
     explain: string;
     activity: string;
+    decisions: string;
     routing: string;
     models: string;
     connections: string;
@@ -125,6 +126,35 @@ export interface Dictionary {
     usageTotal: (v: string) => string;
     usageAvg: (v: string) => string;
     usageRequests: (count: string, share: string) => string;
+  };
+  routeDecisions: {
+    title: string;
+    subtitle: (count: string) => string;
+    refresh: string;
+    errorOnly: string;
+    allCalls: string;
+    apiCalls: string;
+    success: string;
+    errors: string;
+    distinctModels: string;
+    avgLatency: string;
+    modelUsage: string;
+    recentLog: string;
+    calls: string;
+    share: string;
+    model: string;
+    tier: string;
+    quality: string;
+    requestId: string;
+    requested: string;
+    selected: string;
+    complexity: string;
+    confidence: string;
+    status: string;
+    latency: string;
+    time: string;
+    noActivity: string;
+    loadFailed: string;
   };
   models: {
     title: string;
@@ -250,6 +280,10 @@ export interface Dictionary {
     confirmImportPoolJson: string;
     poolModel: string;
     poolTier: string;
+    poolServedQuality: string;
+    poolQualityEconomy: string;
+    poolQualityBalanced: string;
+    poolQualityPremium: string;
     poolInputPrice: string;
     poolOutputPrice: string;
     poolCacheRead: string;

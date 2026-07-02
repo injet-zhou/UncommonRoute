@@ -15,11 +15,12 @@ import Routing from "./components/Routing";
 import Playground from "./components/Playground";
 import Explainer from "./components/Explainer";
 import ExplainerNew from "./components/ExplainerNew";
+import RouteDecisions from "./components/RouteDecisions";
 import { LiveDataProvider, useLiveData } from "./state/LiveDataContext";
 import { I18nProvider, useI18n } from "./i18n";
 import { ThemeProvider } from "./theme";
 
-type Page = "home" | "playground" | "routing" | "models" | "activity" | "budget" | "feedback" | "connections" | "explain" | "explain_new";
+type Page = "home" | "playground" | "routing" | "models" | "activity" | "decisions" | "budget" | "feedback" | "connections" | "explain" | "explain_new";
 
 function AppShell() {
   const [page, setPage] = useState<Page>("home");
@@ -57,6 +58,7 @@ function AppShell() {
           {page === "playground" && <Playground />}
           {page === "explain" && <Explainer />}
           {page === "explain_new" && <ExplainerNew />}
+          {page === "decisions" && <RouteDecisions />}
           {page === "routing" && <Routing onRefresh={refresh} />}
           {page === "activity" && <Activity stats={stats} />}
           {page === "models" && <Models mapping={mapping} />}
